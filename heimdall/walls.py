@@ -85,10 +85,12 @@ def _tsv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(fh, delimiter="\t"))
 
 
-def load(flow: Path) -> WallsData | None:
-    """The wall files of a flow run, or None when it has none."""
+def load(flow: Path, public: bool = False) -> WallsData | None:
+    """The wall files of a flow run, or None when it has none. `public` is for a page of the
+    public site: only `walls/` of the run itself is read (never `pass1/walls`), and only its first
+    run (no seeds block, no words-seeds.tsv, no luts.tsv), so the panel is one run."""
     d = find(flow)
-    if d is None:
+    if d is None or (public and d.parent.name == "pass1"):
         return None
     try:
         rec = json.loads((d / "walls.json").read_text(encoding="utf-8"))
@@ -96,15 +98,24 @@ def load(flow: Path) -> WallsData | None:
         raise WallsError(f"{d / 'walls.json'}: {e}") from e
     if not isinstance(rec, dict) or not isinstance(rec.get("wall"), dict):
         raise WallsError(f"{d / 'walls.json'}: no wall record")
+    if public:
+        rec = _single_run(rec)
     return WallsData(
         rec,
         _tsv(d / "walls.tsv"),
-        {r["word"]: r for r in _tsv(d / "words-seeds.tsv")},
-        {r["lut"]: r for r in _tsv(d / "luts.tsv")},
+        {} if public else {r["word"]: r for r in _tsv(d / "words-seeds.tsv")},
+        {} if public else {r["lut"]: r for r in _tsv(d / "luts.tsv")},
         "pass1/walls" if d.parent.name == "pass1" else "walls",
         {r["endpoint"]: r for r in _tsv(d / "endpoints.tsv") if r.get("endpoint")},
         _tsv(d / "trunk.tsv"),
     )
+
+
+def _single_run(rec: dict[str, Any]) -> dict[str, Any]:
+    """The record of run 1 alone: the seeds block and the seed bookkeeping are dropped."""
+    out = {k: v for k, v in rec.items() if k not in ("seeds", "failed_seeds")}
+    out.update(label="single run", seeds_requested=1, seeds_routed=1)
+    return out
 
 
 def _num(s: str | None) -> float | None:
@@ -525,17 +536,23 @@ def _seeds(s: dict[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
-def summary(w: dict[str, Any]) -> dict[str, Any]:
-    """The few numbers the manifest carries (the viewer reads the rest from walls.json)."""
+def summary(w: dict[str, Any], public_sha256: str | None = None) -> dict[str, Any]:
+    """The few numbers the manifest carries (the viewer reads the rest from walls.json). With
+    `public_sha256` (the hash of the bundle's walls.json) the record is that of a public page's own
+    run: `local_only` is false and `own_run` is true; `heimdall site` checks both and the hash
+    before it lets the data into a public site."""
     wall = w["wall"]
-    return {
+    out: dict[str, Any] = {
         "file": "walls.json",
         "class": wall.get("class"),
         "h5": wall.get("h5"),
         "label": w["label"],
         "dir": w.get("dir", "walls"),
-        "local_only": True,
+        "local_only": public_sha256 is None,
     }
+    if public_sha256 is not None:
+        out.update(own_run=True, sha256=public_sha256)
+    return out
 
 
 def dump(w: dict[str, Any]) -> str:

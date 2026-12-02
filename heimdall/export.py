@@ -1135,14 +1135,21 @@ def export_bundle(
     clusters_k: int | None = None,
     odin3: Path | None = None,
     with_walls: bool = False,
+    walls_public: bool = False,
 ) -> dict[str, Any]:
     """Write the bundle directory `out` and return its manifest. `odin3` replaces the program of
-    the flow's own Odin III command line in the extra dump run (for a build with `write_graph`)."""
+    the flow's own Odin III command line in the extra dump run (for a build with `write_graph`).
+    `with_walls` adds the slack-wall data of the flow (local use). `walls_public` adds only the
+    page's own single run from `walls/` and marks it for the public-site guard (site.py)."""
     ff = find_files(flow)
     meta, planes, links, edges, parent, bottom, fallback = build_planes(
         ff, flow, [*src_dirs, flow.parent], odin3
     )
-    wdata = walls.load(flow) if with_walls else None
+    wdata = (
+        walls.load(flow, public=walls_public and not with_walls)
+        if with_walls or walls_public
+        else None
+    )
     wjson = walls.apply(planes, links, meta["paths"], wdata) if wdata else None
     order = [p for p in PLANE_ORDER if p in planes and planes[p].ids]
     base = [p for p in order if p not in graphs.PLANES]
@@ -1170,8 +1177,11 @@ def export_bundle(
     write_json(out / "links.json", compact_links(order, planes, links))
     write_json(out / "edges" / "lut.json", [list(e) for e in edges])
     write_json(out / "clusters.json", clusters)
+    wsha = None
     if wjson:
         write_json(out / "walls.json", wjson)
+        if walls_public and not with_walls:
+            wsha = hashlib.sha256((out / "walls.json").read_bytes()).hexdigest()
     if meta["paths"]:
         write_json(
             out / "paths.json",
@@ -1221,7 +1231,7 @@ def export_bundle(
         "buses": bus_table(planes, meta["signals"]),
         "notes": meta["notes"],
         **({"link_cap": meta["index"]["link_cap"]} if "link_cap" in meta["index"] else {}),
-        **({"walls": walls.summary(wjson)} if wjson else {}),
+        **({"walls": walls.summary(wjson, wsha)} if wjson else {}),
         "select_cells": meta["selects"],
         "grid": list(grid),
         "graphs": {

@@ -61,6 +61,13 @@ def add_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None
         help="LOCAL ONLY: include the slack-wall study data of each flow (marks the site "
         "LOCAL-ONLY.txt); the default public build leaves it out",
     )
+    st.add_argument(
+        "--walls-panels",
+        action="store_true",
+        help="PUBLIC: give each page the slack-wall panel of its OWN flow run (walls/ of that "
+        "flow, run 1 only, from odin3-flow --walls); never the comparison page, never data from "
+        "another source. Not with --with-walls",
+    )
     an = vsub.add_parser(
         "analytics",
         help="add graph analytics (graphlet signatures, clusterings) to a bundle or to every "
@@ -186,6 +193,7 @@ def _site(args: argparse.Namespace) -> int:
             extend=Path(args.extend) if args.extend else None,
             note=args.note,
             with_walls=args.with_walls,
+            walls_panels=args.walls_panels,
         )
     except (site.SiteError, export.ExportError) as e:
         print(f"heimdall site: {e}", file=sys.stderr)

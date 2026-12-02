@@ -260,20 +260,70 @@ def _shipped(site: Path, f: Path) -> bool:
     return src.is_file() and src.read_bytes() == f.read_bytes()
 
 
-def assert_public(site: Path, allow_local: bool = False) -> None:
+def _own_panel(page: Path) -> bool:
+    """True when the page's bundle carries the slack-wall panel of its own flow run, as made by
+    `--walls-panels`: the manifest says `own_run`, not `local_only`, the `walls/` directory, and
+    the hash of the bundle's walls.json matches the file (a walls.json put there by hand, or one
+    from another source, does not)."""
+    try:
+        man = json.loads((page / "bundle" / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    w = man.get("walls")
+    if not isinstance(w, dict):
+        return False
+    if not (w.get("own_run") is True and w.get("local_only") is False and w.get("dir") == "walls"):
+        return False
+    names = (man.get("parts") or {}).get("walls.json")
+    if not names or not isinstance(w.get("sha256"), str):
+        return False
+    try:
+        data = _decoded([page / "bundle" / n for n in names])
+    except OSError:
+        return False
+    return bool(hashlib.sha256(data).hexdigest() == w["sha256"])
+
+
+def _panel_file(rel: Path, own: set[str]) -> bool:
+    """A file of a verified own-run page that may name wall data: the manifest, walls.json and the
+    planes (their wall metrics). Any other file of the bundle is scanned like the rest."""
+    p = rel.parts
+    if len(p) < 3 or p[0] not in own or p[1] != "bundle":
+        return False
+    return (
+        p[2] == "manifest.json"
+        or p[2].startswith("walls.json")
+        or (len(p) > 3 and p[2] == "planes")
+    )
+
+
+def assert_public(site: Path, allow_local: bool = False, panels: bool = True) -> None:
     """The public build holds no study data. Every file of the build is scanned by content: gzip
     parts are joined and decompressed, and any JSON or JS or text file is searched for the
     wall metric names and walls data keys (WALL_KEYS, as quoted keys). A walls.json by name is
     refused too.
     Only a build made with `--with-walls` (allow_local, and it writes LOCAL_MARK) is exempt; a
-    marker file does not exempt a public build. Shipped viewer assets, the HDL sources of a
-    bundle and the static html pages (help, guide, viewer, which explain the terms) are not
-    scanned."""
+    marker file does not exempt a public build, and it is refused itself, as is the comparison
+    page (`wallscompare*.html`, study data). With `panels` (the default; the pages made by
+    `--walls-panels`, and the pages of a site that was extended or refreshed) the bundle of a page
+    that carries the slack-wall panel of its own single flow run (`_own_panel`) may hold wall data;
+    every other file, and every page whose panel is not verified, is scanned as before. Shipped
+    viewer assets, the HDL sources of a bundle and the static html pages (help, guide, viewer,
+    which explain the terms) are not scanned."""
     if allow_local:
         return
+    own = (
+        {p.name for p in site.iterdir() if p.is_dir() and _own_panel(p)}
+        if panels and site.is_dir()
+        else set()
+    )
     groups: dict[Path, list[Path]] = {}
     for f in sorted(p for p in site.rglob("*") if p.is_file()):
         rel = f.relative_to(site)
+        if rel.name == LOCAL_MARK or rel.name.startswith("wallscompare"):
+            raise SiteError(f"local-only file in a public site: {f}")
+        if _panel_file(rel, own):
+            continue  # the verified panel of the page's own run
         if rel.name.startswith("walls.json"):
             raise SiteError(f"slack-wall data in a public site: {f}")
         if (
@@ -298,6 +348,7 @@ def build_one(
     work: Path,
     bridge: analytics.Bridge | None = None,
     with_walls: bool = False,
+    walls_panels: bool = False,
 ) -> dict[str, Any]:
     raw = work / spec.slug
     man = flows.export_flow(
@@ -307,6 +358,7 @@ def build_one(
         list(spec.src),
         lef=spec.lef,
         with_walls=with_walls,
+        walls_public=walls_panels and not with_walls,
     )
     if spec.note:
         man["note"] = spec.note
@@ -425,11 +477,17 @@ def build_site(
     note: str = "",
     analyse: bool = True,
     with_walls: bool = False,
+    walls_panels: bool = False,
 ) -> list[dict[str, Any]]:
     """Build the whole site into `out`; benchmarks are exported one at a time. With `extend` (the
     directory of an earlier site) that site is copied first, the specs are added as new pages and
     the index keeps its rows. Slack-wall data (study data) is left out unless `with_walls`; then the
-    site is marked local only and must not be deployed (assert_public checks the public build)."""
+    site is marked local only and must not be deployed (assert_public checks the public build).
+    `walls_panels` is the public alternative: each page gets the slack-wall panel of its OWN flow
+    run (`walls/` of that flow, run 1 only), and the guard checks it page by page; a flow without
+    `walls/` gives a page without a panel. It cannot be combined with `with_walls`."""
+    if with_walls and walls_panels:
+        raise SiteError("--walls-panels is the public build, --with-walls the local one: not both")
     if extend is not None:
         if (extend / LOCAL_MARK).is_file() and not with_walls:
             raise SiteError(
@@ -449,7 +507,7 @@ def build_site(
     bridge = analytics.find_bridge() if analyse else None
     with tempfile.TemporaryDirectory(prefix="heimdall-site-") as tmp:
         for spec in specs:
-            rows.append(build_one(spec, out, Path(tmp), bridge, with_walls))
+            rows.append(build_one(spec, out, Path(tmp), bridge, with_walls, walls_panels))
     rows.sort(key=lambda r: (r["suite"], r["luts"], r["design"]))
     if extend is not None:
         old = (extend / "index.html").read_text(encoding="utf-8")
@@ -479,7 +537,9 @@ def refresh_site(site: Path, note: str = "") -> int:
     versioned directory), the
     viewer page of every benchmark, help.html and guide.html are rewritten; the bundles and the
     index rows stay.
-    `note` replaces the "Update N" paragraph of the index. Returns the number of pages refreshed."""
+    `note` replaces the "Update N" paragraph of the index. Returns the number of pages refreshed.
+    The panels of pages built with `--walls-panels` stay (their bundles are not touched); the
+    public-site guard runs on the result unless the site is marked local only."""
     aid = copy_assets(site)
     pages = sorted(p for p in site.iterdir() if (p / "bundle" / "manifest.json").is_file())
     (site / "help.html").write_text(
@@ -502,4 +562,5 @@ def refresh_site(site: Path, note: str = "") -> int:
         idx.write_text(
             text.replace('<p class="nav">', note + '\n<p class="nav">', 1), encoding="utf-8"
         )
+    assert_public(site, allow_local=(site / LOCAL_MARK).is_file())
     return len(pages)

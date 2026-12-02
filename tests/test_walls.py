@@ -359,6 +359,168 @@ class TestPublicGuard(unittest.TestCase):
             self.assertTrue(list(out.glob("micro-t/bundle/walls.json*")))
 
 
+class TestPanels(unittest.TestCase):
+    """`--walls-panels`: the wall panel of a page's own flow run is public, nothing else is."""
+
+    def _site(self, d: str, walls_panels: bool = False) -> tuple[Path, Path]:
+        flow = make_flow(Path(d))
+        out = Path(d) / "site"
+        spec = site.Spec("micro", "t", flow, (DATA / "src",), "x")
+        site.build_site(out, "", [spec], analyse=False, walls_panels=walls_panels)
+        return out, flow
+
+    def test_panel_is_built_and_passes_the_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            bundle = out / "micro-t" / "bundle"
+            man = json.loads((bundle / "manifest.json").read_text())
+            self.assertFalse(man["walls"]["local_only"])
+            self.assertTrue(man["walls"]["own_run"])
+            self.assertEqual(man["walls"]["dir"], "walls")
+            self.assertTrue(list(bundle.glob("walls.json.gz.*")))
+            self.assertFalse((out / site.LOCAL_MARK).exists())
+            self.assertEqual(list(out.glob("**/wallscompare*")), [])
+            site.assert_public(out)
+
+    def test_panel_is_one_run_without_the_seed_data(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            import gzip
+
+            bundle = out / "micro-t" / "bundle"
+            blob = b"".join(p.read_bytes() for p in sorted(bundle.glob("walls.json.gz.*")))
+            w = json.loads(gzip.decompress(blob))
+            self.assertEqual((w["label"], w["seeds_routed"], w["seeds"]), ("single run", 1, None))
+            self.assertFalse(w["has_luts"])
+            self.assertEqual(w["balls_in_bundle"], [])
+            self.assertEqual(w["failed_seeds"], [])
+            lut = json.loads(
+                gzip.decompress(
+                    b"".join(p.read_bytes() for p in sorted(bundle.glob("planes/lut.json.gz.*")))
+                )
+            )
+            self.assertIn("wall_member", lut["metrics"])
+            self.assertNotIn("ball_id", lut["metrics"])
+
+    def test_default_build_still_has_no_panel(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d)
+            self.assertEqual(list(out.glob("**/walls.json*")), [])
+
+    def test_pass1_walls_give_no_panel(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d), with_walls=False)
+            shutil.copytree(WALLS, flow / "pass1" / "walls")
+            out = Path(d) / "site"
+            spec = site.Spec("micro", "t", flow, (DATA / "src",), "x")
+            site.build_site(out, "", [spec], analyse=False, walls_panels=True)
+            self.assertEqual(list(out.glob("**/walls.json*")), [])
+
+    def test_local_and_public_options_exclude_each_other(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            spec = site.Spec("micro", "t", flow, (DATA / "src",), "x")
+            with self.assertRaises(site.SiteError):
+                site.build_site(
+                    Path(d) / "s", "", [spec], analyse=False, with_walls=True, walls_panels=True
+                )
+
+    def test_local_marker_and_comparison_page_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            (out / site.LOCAL_MARK).write_text("local")
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+            (out / site.LOCAL_MARK).write_text("")
+            site.assert_public(out, allow_local=True)
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            (out / "wallscompare.html").write_text("<html></html>")
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+            (out / "wallscompare.html").write_text("x")
+
+    def test_data_not_from_the_own_run_is_refused(self) -> None:
+        import gzip
+
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            bundle = out / "micro-t" / "bundle"
+            parts = sorted(bundle.glob("walls.json.gz.*"))
+            # a walls.json from another source (hash differs): the page loses its exemption
+            parts[0].write_bytes(gzip.compress(json.dumps({"wall": {}, "x": 1}).encode()))
+            for p in parts[1:]:
+                p.write_bytes(b"")
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+
+    def test_manifest_flags_are_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            mf = out / "micro-t" / "bundle" / "manifest.json"
+            man = json.loads(mf.read_text())
+            for key, bad in (("local_only", True), ("own_run", False), ("dir", "pass1/walls")):
+                m2 = json.loads(json.dumps(man))
+                m2["walls"][key] = bad
+                mf.write_text(json.dumps(m2))
+                with self.assertRaises(site.SiteError, msg=key):
+                    site.assert_public(out)
+            m3 = json.loads(json.dumps(man))
+            del m3["walls"]["sha256"]
+            mf.write_text(json.dumps(m3))
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+            mf.write_text(json.dumps(man))
+            site.assert_public(out)
+
+    def test_other_bundle_files_and_other_pages_stay_scanned(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            extra = out / "micro-t" / "bundle" / "extra.json"
+            extra.write_text('{"rho_n": [1]}')
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+            extra.write_text("{}")
+            other = out / "other"
+            other.mkdir()
+            (other / "x.json").write_text('{"trunk": 1}')
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+
+    def test_strict_mode_refuses_panels(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out, panels=False)
+
+    def test_extend_and_refresh_keep_the_panel(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, flow = self._site(d, walls_panels=True)
+            spec2 = site.Spec("micro", "u", flow, (DATA / "src",), "y")
+            new = Path(d) / "new"
+            site.build_site(new, "", [spec2], analyse=False, extend=out)
+            self.assertEqual(list(new.glob("micro-t/bundle/walls.json*")) != [], True)
+            self.assertEqual(list(new.glob("micro-u/bundle/walls.json*")), [])
+            site.refresh_site(new)
+            self.assertTrue(list(new.glob("micro-t/bundle/walls.json*")))
+
+    def test_extend_with_panels_for_the_new_pages(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, flow = self._site(d)
+            spec2 = site.Spec("micro", "u", flow, (DATA / "src",), "y")
+            new = Path(d) / "new"
+            site.build_site(new, "", [spec2], analyse=False, extend=out, walls_panels=True)
+            self.assertEqual(list(new.glob("micro-t/bundle/walls.json*")), [])
+            self.assertTrue(list(new.glob("micro-u/bundle/walls.json*")))
+
+    def test_refresh_refuses_unverified_wall_data(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d)
+            (out / "micro-t" / "bundle" / "walls.json.gz.000").write_bytes(b"x")
+            with self.assertRaises(site.SiteError):
+                site.refresh_site(out)
+
+
 class TestPage(unittest.TestCase):
     def test_rows_from_flow_and_records(self) -> None:
         with tempfile.TemporaryDirectory() as d:
