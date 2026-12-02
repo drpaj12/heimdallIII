@@ -1,0 +1,101 @@
+// Slack walls and critical balls: pure helpers of the viewer panel and of the comparison page
+// (no DOM, no imports: `heimdall walls-page` inlines this file). Definitions: help.html.
+
+export const CLASSES = ["tall", "medium", "short"];
+export const CLASS_COL = { tall: "#e5484d", medium: "#ffb454", short: "#5fa8ff" };
+export const BAND_COL = { 1: "#ff6b6b", 2: "#ff9f1c", 5: "#ffd166", 10: "#8fc1ff" };
+
+export const escW = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+export const fmtW = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v) ? "n/a" : Number.isInteger(v) ? String(v) : Number(v).toFixed(d));
+
+// golden-angle hue per ball number: neighbours differ a lot
+export const ballHue = (id) => (id * 137.508) % 360;
+export const ballCss = (id) => `hsl(${ballHue(id).toFixed(0)},75%,55%)`;
+
+// endpoint slack histogram: 1 % bins of the relative slack (% of CPD), the rest in one last bar; the wall
+// bands are drawn as vertical lines (a count is the endpoints in the bin)
+export function histSvg(hist, bands = [1, 2, 5, 10], w = 300, h = 120) {
+  if (!hist || !hist.counts) return "";
+  const n = hist.counts.length, bars = [...hist.counts, hist.overflow ?? 0];
+  const top = Math.max(1, ...bars), L = 30, B = 18, pw = w - L - 6, ph = h - B - 6;
+  const bw = pw / bars.length, y = (c) => 6 + ph * (1 - c / top);
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="endpoint slack histogram">`;
+  bars.forEach((c, i) => {
+    if (c > 0) s += `<rect x="${(L + i * bw).toFixed(1)}" y="${y(c).toFixed(1)}" width="${Math.max(bw - 1, 1).toFixed(1)}" height="${(ph * c / top).toFixed(1)}" fill="${i === n ? "#6d7f99" : "#8fc1ff"}"><title>${i === n ? "beyond " + n : i + " to " + (i + 1)} % of CPD: ${c} endpoint${c === 1 ? "" : "s"}</title></rect>`;
+  });
+  for (const x of bands) {
+    if (x > n) continue;
+    const px = (L + x * bw).toFixed(1);
+    s += `<line x1="${px}" x2="${px}" y1="6" y2="${6 + ph}" stroke="${BAND_COL[x] ?? "#fff"}" stroke-dasharray="3 2"/><text x="${px}" y="${h - 4}" font-size="10" fill="${BAND_COL[x] ?? "#fff"}" text-anchor="middle">${x}%</text>`;
+  }
+  s += `<line x1="${L}" x2="${w - 6}" y1="${6 + ph}" y2="${6 + ph}" stroke="#6d7f99"/><text x="${L - 3}" y="14" font-size="10" fill="#8b96a3" text-anchor="end">${top}</text><text x="${L - 3}" y="${6 + ph}" font-size="10" fill="#8b96a3" text-anchor="end">0</text>`;
+  s += `<text x="${w - 6}" y="${h - 4}" font-size="10" fill="#8b96a3" text-anchor="end">slack above the worst, % of CPD</text></svg>`;
+  return s;
+}
+
+// "To gain x % of CPD speed up E endpoints in W HDL words through at least B shared LUTs", x = 2 and 5
+export function headroom(rec) {
+  const hd = rec?.headroom;
+  if (!hd) return [];
+  return [2, 5].filter((x) => hd[`gain${x}`]).map((x) => {
+    const g = hd[`gain${x}`];
+    return `To gain ${x} % of CPD speed up ${g.E} endpoint${g.E === 1 ? "" : "s"} in ${g.W} HDL word${g.W === 1 ? "" : "s"} through at least ${g.B} shared LUT${g.B === 1 ? "" : "s"}.`;
+  });
+}
+
+// the class with its caveat: one run is a flag, the median over seeds is the better statement
+export function classText(rec) {
+  if (!rec) return "";
+  const k = rec.wall.class, runs = rec.seeds_routed ?? 1;
+  let t = `Class ${k} (h5 = ${rec.wall.h5} endpoints; tall is 10 or more, medium 4 to 9, short 3 or fewer).`;
+  if (runs <= 1) return t + " Single run: the class is a flag, not a measurement; use 5 runs for the number and 10 for the class.";
+  const sw = rec.seeds?.wall;
+  if (sw?.class) t += ` Over ${runs} runs the median wall is ${sw.class}` + (sw.class_runs ? " (" + Object.entries(sw.class_runs).map(([c, n]) => `${n} ${c}`).join(", ") + ")" : "") + ".";
+  return t;
+}
+
+// one line per wall word: rank, where it is in the HDL, endpoints in the 2, 5 and 10 % walls, share of runs
+export function wordRows(words) {
+  return (words ?? []).filter((w) => w.rank).map((w) => ({
+    rank: w.rank, label: w.label, file: w.file, line: w.line, e2: w.e2, e5: w.e5, e10: w.e10,
+    luts5: w.luts5, paths: w.paths_total ?? (w.paths ?? []).length, share: w.share_runs,
+  }));
+}
+
+// ---- comparison page ----
+export const groupsOf = (rows) => [...new Set(rows.map((r) => r.group || "(none)"))].sort();
+export const sizesOf = (rows) => [...new Set(rows.map((r) => r.size_class).filter(Boolean))].sort();
+export function filterRows(rows, groups, sizes) {
+  return rows.filter((r) => (!groups || groups.has(r.group || "(none)")) && (!sizes || !sizes.size || !r.size_class || sizes.has(r.size_class)));
+}
+export function classCounts(rows) {
+  const c = Object.fromEntries(CLASSES.map((k) => [k, 0]));
+  for (const r of rows) if (r.klass in c) c[r.klass]++;
+  return c;
+}
+const ok = (v) => v !== null && v !== undefined && !Number.isNaN(v);
+
+// scatter of two row fields; log axes use log10(1 + v); one point per design with its name in the tooltip
+export function scatterSvg(rows, xk, yk, opt = {}) {
+  const w = opt.w ?? 420, h = opt.h ?? 300, L = 46, B = 34, T = 8, R = 10;
+  const pts = rows.map((r, i) => ({ r, i })).filter(({ r }) => ok(r[xk]) && ok(r[yk]));
+  const tf = (v) => (opt.log ? Math.log10(1 + v) : v);
+  const xs = pts.map(({ r }) => tf(r[xk])), ys = pts.map(({ r }) => tf(r[yk]));
+  const x1 = Math.max(1e-9, ...xs), y1 = Math.max(1e-9, ...ys);
+  const X = (v) => L + (w - L - R) * tf(v) / x1, Y = (v) => h - B - (h - B - T) * tf(v) / y1;
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${escW(opt.title ?? yk + " against " + xk)}">`;
+  s += `<line x1="${L}" x2="${w - R}" y1="${h - B}" y2="${h - B}" stroke="#6d7f99"/><line x1="${L}" x2="${L}" y1="${T}" y2="${h - B}" stroke="#6d7f99"/>`;
+  const tick = (v, ax) => ax === "x"
+    ? `<text x="${X(v).toFixed(1)}" y="${h - B + 13}" font-size="10" fill="#8b96a3" text-anchor="middle">${fmtW(v, 0)}</text>`
+    : `<text x="${L - 4}" y="${(Y(v) + 3).toFixed(1)}" font-size="10" fill="#8b96a3" text-anchor="end">${fmtW(v, 0)}</text>`;
+  const top = (m) => (opt.log ? Math.pow(10, m) - 1 : m);
+  const ticks = (m) => (opt.log ? [0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].filter((v) => v <= m * 1.001) : [0, 0.5, 1].map((f) => m * f));
+  for (const v of ticks(top(x1))) s += tick(v, "x");
+  for (const v of ticks(top(y1))) s += tick(v, "y");
+  s += `<text x="${(L + w - R) / 2}" y="${h - 4}" font-size="11" fill="#d8dee6" text-anchor="middle">${escW(opt.xlabel ?? xk)}</text>`;
+  s += `<text transform="translate(11 ${(T + h - B) / 2}) rotate(-90)" font-size="11" fill="#d8dee6" text-anchor="middle">${escW(opt.ylabel ?? yk)}</text>`;
+  for (const { r, i } of pts) {
+    s += `<circle data-i="${i}" cx="${X(r[xk]).toFixed(1)}" cy="${Y(r[yk]).toFixed(1)}" r="5" fill="${CLASS_COL[r.klass] ?? "#8b96a3"}" fill-opacity="0.8" stroke="#14171c"><title>${escW(r.design)} (${escW(r.group || "")}): ${escW(xk)} ${fmtW(r[xk])}, ${escW(yk)} ${fmtW(r[yk])}, class ${escW(r.klass ?? "n/a")}</title></circle>`;
+  }
+  return s + "</svg>";
+}

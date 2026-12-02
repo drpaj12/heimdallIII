@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from heimdall import activity, analytics, export, flows, serve, site
+from heimdall import activity, analytics, export, flows, serve, site, wallstable
 from heimdall.targets import asic
 
 
@@ -55,6 +55,12 @@ def add_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None
     st.add_argument(
         "--note", default="", metavar="HTML", help="paragraph for the index (with --extend)"
     )
+    st.add_argument(
+        "--with-walls",
+        action="store_true",
+        help="LOCAL ONLY: include the slack-wall study data of each flow (marks the site "
+        "LOCAL-ONLY.txt); the default public build leaves it out",
+    )
     an = vsub.add_parser(
         "analytics",
         help="add graph analytics (graphlet signatures, clusterings) to a bundle or to every "
@@ -86,6 +92,20 @@ def add_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None
     rf.add_argument(
         "--note", default="", metavar="HTML", help="paragraph replacing the Update note"
     )
+    wp = vsub.add_parser(
+        "walls-page",
+        help="LOCAL ONLY: one comparison page of the slack walls of many designs (study data)",
+    )
+    wp.add_argument("--out", required=True, metavar="FILE.html")
+    wp.add_argument("--group", default="", metavar="NAME", help="group of the bare PATH specs")
+    wp.add_argument("--title", default="", metavar="TEXT")
+    wp.add_argument(
+        "specs",
+        nargs="+",
+        metavar="SPEC",
+        help="PATH (a flow directory, walls.json, a JSON list of rows, or a directory of them) "
+        "or GROUP:DESIGN=PATH",
+    )
     sv = vsub.add_parser("serve", help="serve the viewer and one bundle on 127.0.0.1")
     sv.add_argument("bundle", metavar="BUNDLE_DIR")
     sv.add_argument("--port", type=int, default=8765)
@@ -101,6 +121,8 @@ def run(args: argparse.Namespace) -> int:
         n = site.refresh_site(Path(args.site), args.note)
         print(f"refreshed {n} pages in {args.site}")
         return 0
+    if args.viz_command == "walls-page":
+        return _walls_page(args)
     if args.viz_command == "analytics":
         return _analytics(args)
     if args.viz_command == "activity":
@@ -160,11 +182,23 @@ def _site(args: argparse.Namespace) -> int:
             specs,
             extend=Path(args.extend) if args.extend else None,
             note=args.note,
+            with_walls=args.with_walls,
         )
     except (site.SiteError, export.ExportError) as e:
         print(f"heimdall site: {e}", file=sys.stderr)
         return 2
     print(f"wrote {args.out}: {len(rows)} benchmarks")
+    return 0
+
+
+def _walls_page(args: argparse.Namespace) -> int:
+    try:
+        rows = wallstable.collect(args.specs, args.group)
+        wallstable.write_page(Path(args.out), rows, args.title)
+    except wallstable.TableError as e:
+        print(f"heimdall walls-page: {e}", file=sys.stderr)
+        return 2
+    print(f"wrote {args.out}: {len(rows)} designs (LOCAL ONLY: study data)")
     return 0
 
 
