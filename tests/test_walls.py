@@ -205,6 +205,7 @@ class TestExact(unittest.TestCase):
             self.assertEqual(w["words"][0]["word"], "stmt:t.v:3")
             self.assertEqual(w["words"][0]["paths"], [0])
             self.assertEqual(w["trunk_source"], "trunk.tsv")
+            self.assertTrue(w["trunk_file"])
             self.assertEqual(w["trunk"]["id"], "luts:t/hl1")
             self.assertEqual(w["trunk"]["file_line"], "t.v:3")
             self.assertEqual(w["trunk"]["fanout"], 2)
@@ -230,6 +231,7 @@ class TestExact(unittest.TestCase):
             self.assertEqual(w["word_source"]["source"], "first source span")
             self.assertEqual(w["word_source"]["exact"], 0)
             self.assertEqual(w["trunk_source"], "bundle setup paths")
+            self.assertFalse(w["trunk_file"])
             self.assertEqual(w["trunk_luts"], {})
             self.assertEqual(w["trunk"]["id"], "luts:t/hl2")
             lut = plane(out, "lut")
@@ -672,6 +674,34 @@ class TestHelpAndViewer(unittest.TestCase):
             self.assertEqual(results[-1][0], "")
             self.assertEqual(results[-1][1], 1)
             self.assertGreater(results[-1][2], 0)
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs playwright and chromium")
+    def test_panel_names_the_exact_trunk_and_words(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        spec = importlib.util.spec_from_file_location("shot", root / "tools" / "shot.py")
+        assert spec is not None and spec.loader is not None
+        shot = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(shot)
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            add_exact(flow)
+            out = Path(d) / "b"
+            export_to(flow, out)
+            results: list[Any] = []
+            errors = shot.shoot(
+                out,
+                Path(d) / "s.png",
+                "",
+                "",
+                evals=["document.getElementById('wallbody').innerText"],
+                results=results,
+            )
+            self.assertEqual(errors, [])
+            text = results[-1]
+            self.assertIn("exact: trunk.tsv of this run", text)
+            self.assertIn("t/$n5@t.v:3", text)
+            self.assertIn("one minimum cut", text)
+            self.assertIn("exact, read from endpoints.tsv", text)
 
 
 if __name__ == "__main__":

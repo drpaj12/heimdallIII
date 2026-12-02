@@ -408,6 +408,7 @@ def apply(
         "trunk": trunk_info["trunk"] if trunk_info else an.get("trunk"),
         "trunk_source": "trunk.tsv" if trunk_info else "bundle setup paths",
         "trunk_luts": trunk_info["luts"] if trunk_info else {},
+        "trunk_file": bool(data.trunk_rows),
         "word_source": _word_source(an, exact is not None),
         "balls_in_bundle": sorted({int(v) for v in cols["ball_id"].values()}),
         "has_luts": bool(data.luts),
