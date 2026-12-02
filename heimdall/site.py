@@ -262,7 +262,8 @@ def _shipped(site: Path, f: Path) -> bool:
 def assert_public(site: Path, allow_local: bool = False) -> None:
     """The public build holds no study data. Every file of the build is scanned by content: gzip
     parts are joined and decompressed, and any JSON or JS or text file is searched for the
-    wall metric names and walls data keys (WALL_KEYS, as quoted keys). A walls.json by name is refused too.
+    wall metric names and walls data keys (WALL_KEYS, as quoted keys). A walls.json by name is
+    refused too.
     Only a build made with `--with-walls` (allow_local, and it writes LOCAL_MARK) is exempt; a
     marker file does not exempt a public build. Shipped viewer assets, the HDL sources of a
     bundle and the static html pages (help, guide, viewer, which explain the terms) are not
