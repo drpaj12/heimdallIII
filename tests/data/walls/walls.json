@@ -1,0 +1,13 @@
+{
+ "label": "single run",
+ "wall": {"cpd_ns": 0.5, "endpoints": 2, "h1": 1, "h2": 1, "h5": 1, "h10": 1, "share5": 0.5, "d10_pct": 10.0, "class": "short", "pw5": 1, "pw10": 1},
+ "provenance": {"words2": 1, "words5": 1, "bits_per_word5": 1.0, "max_bits5": 1, "bit_symmetric5": 0.0, "mapped5": 1.0, "cell_words5": 1, "worst_word": "out:y", "worst_word_label": "output y", "top_words5": [{"word": "out:y", "label": "output y", "endpoints": 1}]},
+ "ties": {"trunk2": 1.0, "trunk5": 1.0, "break2": 1, "break5": 1, "break_ratio5": 1.0, "nolut2": 0, "nolut5": 0},
+ "headroom": {"gain2": {"E": 1, "W": 1, "B": 1}, "gain5": {"E": 1, "W": 1, "B": 1}, "removal_gain_pct": 0.0},
+ "report": {"paths": 2, "paths_requested": 200000, "truncated": false, "saturated_at": [], "clocks": 1, "multi_clock": false},
+ "name_map": true,
+ "channel_width": {"mode": "fixed", "per_seed": [10, 10, 10]},
+ "seeds_requested": 3,
+ "seeds_routed": 3,
+ "seeds": {"runs": 3, "wall": {"runs": 3, "h5": {"median": 1.0, "min": 1, "max": 2}, "break5": {"median": 1.0, "min": 1, "max": 1}, "class": "short", "class_runs": {"short": 3}, "word_freq5": []}, "notes": ["3 runs: no balls"]}
+}

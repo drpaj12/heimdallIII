@@ -23,6 +23,7 @@ import json
 import re
 import shutil
 import tempfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -148,7 +149,7 @@ def asset_id() -> str:
     return f"{version_label()}-{h.hexdigest()[:8]}"
 
 
-_TEMPLATES = ("index.html", "help.html", "guide.html")
+_TEMPLATES = ("index.html", "help.html", "guide.html", "wallscompare.html")
 
 
 def _viewer_page(text: str, aid: str, order_v: str = "") -> str:
@@ -218,12 +219,93 @@ def write_viewer_pages(site: Path, aid: str) -> int:
     return len(pages)
 
 
+LOCAL_MARK = "LOCAL-ONLY.txt"
+
+# Study-data keys: as quoted JSON keys or values they must not appear in a public build.
+WALL_KEYS = (
+    "wall_member",
+    "wall_word",
+    "trunk",
+    "ball_id",
+    "rho_n",
+    "rho_c",
+    "cruciality",
+    "walls",
+    "wall_x",
+    "seeds_routed",
+    "removal_gain_pct",
+    "balls_in_bundle",
+)
+_WALL_RE = re.compile(rb'"(?:' + b"|".join(k.encode() for k in WALL_KEYS) + rb')"')
+_PART_RE = re.compile(r"^(?P<base>.+\.gz)\.(?P<n>\d{3})$")
+
+
+def _decoded(files: list[Path]) -> bytes:
+    """The content of a file, or of the gzip parts of one (joined in order), as it will be read."""
+    raw = b"".join(f.read_bytes() for f in files)
+    try:
+        return gzip.decompress(raw)
+    except (OSError, EOFError, zlib.error):
+        return raw
+
+
+def _shipped(site: Path, f: Path) -> bool:
+    """A file under _assets/<id>/ that is byte for byte a shared viewer file: it names the metrics
+    as code, not as data."""
+    parts = f.relative_to(site).parts
+    if len(parts) < 3 or parts[0] != "_assets":
+        return False
+    src = WEB.joinpath(*parts[2:])
+    return src.is_file() and src.read_bytes() == f.read_bytes()
+
+
+def assert_public(site: Path, allow_local: bool = False) -> None:
+    """The public build holds no study data. Every file of the build is scanned by content: gzip
+    parts are joined and decompressed, and any JSON or JS or text file is searched for the
+    wall metric names and walls data keys (WALL_KEYS, as quoted keys). A walls.json by name is
+    refused too.
+    Only a build made with `--with-walls` (allow_local, and it writes LOCAL_MARK) is exempt; a
+    marker file does not exempt a public build. Shipped viewer assets, the HDL sources of a
+    bundle and the static html pages (help, guide, viewer, which explain the terms) are not
+    scanned."""
+    if allow_local:
+        return
+    groups: dict[Path, list[Path]] = {}
+    for f in sorted(p for p in site.rglob("*") if p.is_file()):
+        rel = f.relative_to(site)
+        if rel.name.startswith("walls.json"):
+            raise SiteError(f"slack-wall data in a public site: {f}")
+        if (
+            f.suffix == ".html"
+            or _shipped(site, f)
+            or (len(rel.parts) > 2 and rel.parts[1:3] == ("bundle", "hdl"))
+        ):
+            continue
+        m = _PART_RE.match(f.name)
+        if m:
+            groups.setdefault(f.with_name(m["base"]), []).append(f)
+        else:
+            groups[f] = [f]
+    for key, files in groups.items():
+        if _WALL_RE.search(_decoded(files)):
+            raise SiteError(f"slack-wall data in a public site: {key}")
+
+
 def build_one(
-    spec: Spec, out: Path, work: Path, bridge: analytics.Bridge | None = None
+    spec: Spec,
+    out: Path,
+    work: Path,
+    bridge: analytics.Bridge | None = None,
+    with_walls: bool = False,
 ) -> dict[str, Any]:
     raw = work / spec.slug
     man = flows.export_flow(
-        spec.flow, raw, f"{spec.suite}:{spec.design}", list(spec.src), lef=spec.lef
+        spec.flow,
+        raw,
+        f"{spec.suite}:{spec.design}",
+        list(spec.src),
+        lef=spec.lef,
+        with_walls=with_walls,
     )
     if spec.note:
         man["note"] = spec.note
@@ -341,21 +423,32 @@ def build_site(
     extend: Path | None = None,
     note: str = "",
     analyse: bool = True,
+    with_walls: bool = False,
 ) -> list[dict[str, Any]]:
     """Build the whole site into `out`; benchmarks are exported one at a time. With `extend` (the
     directory of an earlier site) that site is copied first, the specs are added as new pages and
-    the index keeps its rows."""
+    the index keeps its rows. Slack-wall data (study data) is left out unless `with_walls`; then the
+    site is marked local only and must not be deployed (assert_public checks the public build)."""
     if extend is not None:
+        if (extend / LOCAL_MARK).is_file() and not with_walls:
+            raise SiteError(
+                f"{extend} is marked {LOCAL_MARK} (it holds slack-wall data): "
+                "--extend of it needs --with-walls, and the result stays local"
+            )
         if out.exists():
             raise SiteError(f"{out} exists: --extend needs a new directory")
         shutil.copytree(extend, out, symlinks=False)
     out.mkdir(parents=True, exist_ok=True)
+    if with_walls:
+        (out / LOCAL_MARK).write_text(
+            "This site holds slack-wall study data. Do not deploy it.\n", encoding="utf-8"
+        )
     aid = copy_assets(out)
     rows: list[dict[str, Any]] = []
     bridge = analytics.find_bridge() if analyse else None
     with tempfile.TemporaryDirectory(prefix="heimdall-site-") as tmp:
         for spec in specs:
-            rows.append(build_one(spec, out, Path(tmp), bridge))
+            rows.append(build_one(spec, out, Path(tmp), bridge, with_walls))
     rows.sort(key=lambda r: (r["suite"], r["luts"], r["design"]))
     if extend is not None:
         old = (extend / "index.html").read_text(encoding="utf-8")
@@ -376,6 +469,7 @@ def build_site(
     )
     order.write_order(out, aid)
     write_viewer_pages(out, aid)  # also the pages copied by --extend: they must use the new id
+    assert_public(out, allow_local=with_walls)
     return rows
 
 

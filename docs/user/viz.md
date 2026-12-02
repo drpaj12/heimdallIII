@@ -518,3 +518,27 @@ list. A click on a type colours every instance: two instances conflict when they
 colours the conflict graph (the number of colours is shown), and a node shared by instances of several colours is a pie.
 Types with 0 instances are greyed and not clickable. The file is fetched only when a type is picked, never at page load. A type with more instances than `max` says "cut at max, not all shown" (never
 silent). Needs Odin III 1.5.0 or later.
+
+## Slack walls and critical balls
+
+Odin III's `odin3-flow --walls [--walls-seeds N]` (docs/user/slack-walls.md of the Odin III repository) measures how many timing
+endpoints are almost as slow as the slowest one (the slack wall) and, from 10 seeds, which LUTs are near-critical again and again (the
+critical balls). `heimdall export` carries the `walls/` directory of a flow into the bundle when it exists.
+
+- Bundle: `walls.json` (the Odin III record, the endpoint slack histogram in 1 % bins, the wall words with the indices of their setup
+  paths in `paths.json`, the trunk, notes) and the manifest key `walls`. New metrics: `wall_member`, `wall_word`, `trunk`
+  (lut, placed), `ball_id`, `rho_n`, `rho_c`, `cruciality` (lut, placed, and the largest or lowest value over the linked LUTs on hdl).
+  They work in colour, size, expressions and joins like any metric. `wall_member`, `wall_word` and `trunk` are derived here from the
+  setup paths (5 % wall, one run); the others are read from `luts.tsv`. If the heights counted from `paths.json` differ from those in
+  `walls.json` (a cut report), a note says so in the panel.
+- Viewer: the right panel section "Slack wall" (class with the single-run caveat, histogram with the 1, 2, 5, 10 % bands, headroom
+  sentences, break size, trunk, wall words); a click on a word draws its wall paths and lights up the HDL lines; colour "critical ball"
+  gives one hue per ball and grey outside every ball. `window.__o3viz.showWord(rank)` does the click.
+- Comparison page: `heimdall walls-page --out FILE.html [--group G] SPEC...`, a SPEC being a flow directory, a `walls.json`, a JSON list
+  of per-design rows, a directory of those, or `GROUP:DESIGN=PATH`. One page, rows inline: wall height h5 against break size, words
+  against bits per word, class counts, a sortable table, filters by group and size. Several seeds give medians.
+- Public build: study data stays local until the paper. `heimdall site` does not export `walls/` (`site.build_site(..., with_walls=False)`),
+  `site.assert_public` fails the build if a `walls.json` or a manifest `walls` key is found, and the comparison page carries a LOCAL ONLY
+  banner and `noindex` and is not written into a directory that holds a built site. `heimdall site --with-walls` is the local-only build:
+  it writes `LOCAL-ONLY.txt` into the site and must not be deployed.
+- Terms and citations: `help.html`, section "Slack walls and critical balls".

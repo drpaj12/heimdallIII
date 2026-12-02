@@ -11,6 +11,7 @@ import { GRAPHS, KEYS as GKEYS, isGraph, khopEdges, nodeEdges, edgeClass, propag
 import { parseQuery } from "./urlstate.js";
 import * as av from "./analyticsview.js";
 import * as sc from "./selcompare.js";
+import { histSvg, headroom, classText, wordRows, ballHue, ballCss, escW, fmtW } from "./wallsview.js";
 import { rainbow, groupColour, lineOwners, groupOwners, newGroups, addGroup, addToCurrent, clearGroups, lineMap, barGradient, bitStripes, pieSlices } from "./rainbow.js";
 import { parseSpan, innermost, hdlCovering, reachDown, cone as coneOf, chainFor, tiers as tiersOf, mixOf, meanMix, mixRGB, mixText, busHue, bitLight } from "./select.js";
 
@@ -85,6 +86,7 @@ export async function loadBundle() {
     S.lutAt = new Map(lut.ids.map((id, i) => [id, i]));
     S.lutByName = new Map(lut.ids.map((id, i) => [id.slice(id.indexOf("/") + 1), i]));
   }
+  if (S.man.walls) S.walls = await getJson(S.man.walls.file);
   if (S.man.activity) await loadActivity();
   if (S.man.analytics) S.an = { index: await getJson("analytics/index.json"), data: {}, cur: null, rank: {}, inst: {}, snaps: [], idx: {} };
   await loadAnchor(S.man.anchors.includes("placement") ? "placement" : S.man.anchors[0]);
@@ -361,7 +363,7 @@ function refreshPlane(p) {
     dummy.scale.setScalar(s);
     dummy.updateMatrix();
     m.setMatrixAt(j, dummy.matrix);
-    let c = S.colour === "@bus" ? busColour(d, i) : S.colour === "@an" ? anColour(p, i) : S.colour === "@cluster" ? clusterColour(p, i) : S.colour === "@role" ? roleColour(p, i) : col ? colourOf(S.colour, col[i]) : new THREE.Color("#8fc1ff");
+    let c = S.colour === "@bus" ? busColour(d, i) : S.colour === "@an" ? anColour(p, i) : S.colour === "@cluster" ? clusterColour(p, i) : S.colour === "@role" ? roleColour(p, i) : S.colour === "@ball" ? ballColour(p, i) : col ? colourOf(S.colour, col[i]) : new THREE.Color("#8fc1ff");
     if (ff && (S.ff !== "off" || !col && !S.colour.startsWith("@"))) c = new THREE.Color(FF_COL);
     if (fd) c.lerp(BG, 0.85 * (1 - (fd[i] === null ? 0 : norm(S.fade, fd[i]))));
     if (mx) {
@@ -419,6 +421,11 @@ function roleColour(p, i) {
   if (m.is_latched?.[i] === 1) return new THREE.Color(ROLE_COL.latched);
   if (m.is_po?.[i] === 1) return new THREE.Color(ROLE_COL.po);
   return m.logic_level?.[i] === null || m.logic_level?.[i] === undefined ? GREY.clone() : new THREE.Color(ROLE_COL.plain);
+}
+// critical balls: hue per ball number, grey outside every ball (planes without ball_id: grey)
+function ballColour(p, i) {
+  const v = S.planes[p].metrics.ball_id?.[i];
+  return v === null || v === undefined ? GREY.clone() : new THREE.Color().setHSL(ballHue(v) / 360, 0.75, 0.55);
 }
 function busColour(d, i) {
   const b = d.bus?.[i];
@@ -1374,7 +1381,7 @@ export const discoverMatrix = (plane, kind) => {
 
 // ---- plane control: focus (camera on a plane), zoom towards the cursor, solo ----
 function setColour(n) {
-  if (!meta(n) && !["@bus", "@cluster", "@role", "@an"].includes(n)) return;
+  if (!meta(n) && !["@bus", "@cluster", "@role", "@an", "@ball"].includes(n)) return;
   S.colour = n; $("colour").value = n; refreshAll();
 }
 
@@ -1505,7 +1512,7 @@ async function setupOrderNav() {
 
 // ---- paths: VPR's reported setup paths, and the combinational cone of the selection in the LUT netlist ----
 let pathLines = null;
-const PATH_COL = { vpr: [1, 0.42, 0.42], in: [0.37, 0.88, 1], out: [1, 0.44, 0.85] };
+const PATH_COL = { wall: [1, 0.7, 0.2], vpr: [1, 0.42, 0.42], in: [0.37, 0.88, 1], out: [1, 0.44, 0.85] };
 
 function drawPathLines() {
   if (pathLines) { group.remove(pathLines); pathLines.geometry.dispose(); pathLines = null; }
@@ -1518,6 +1525,9 @@ function drawPathLines() {
     pts.push(worldPos(plane, a), worldPos(plane, b));
     cols.push(...c, ...c);
   };
+  for (const m of S.path?.multi ?? []) {
+    for (const list of [m.lut, m.placed]) for (let i = 1; i < list.length; i++) seg(S.byId.get(list[i])?.plane, list[i - 1], list[i], PATH_COL.wall);
+  }
   if (S.path) {
     for (const list of [S.path.lut, S.path.placed]) for (let i = 1; i < list.length; i++) seg(S.byId.get(list[i])?.plane, list[i - 1], list[i], PATH_COL.vpr);
   }
@@ -1559,6 +1569,53 @@ export function showPath(i) {
   $("pathinfo").innerHTML = `<span class="tag">source: VPR report_timing.setup.rpt</span>, path #${P.n}, slack ${fmt(P.slack)} ns, ${P.lut.length} LUT-plane and ${P.placed.length} placed objects. ${esc(P.start)} to ${esc(P.end)}`;
   document.querySelectorAll("#pathlist div").forEach((e) => e.classList.toggle("on", Number(e.dataset.i) === i));
   afterSelection();
+}
+
+// ---- slack walls (right panel): histogram, wall words, trunk; a click on a word draws its wall paths ----
+function showWord(rank) {
+  const w = S.walls?.words.find((x) => x.rank === rank);
+  if (!w) return;
+  const ps = w.paths.map((i) => S.paths[i]).filter(Boolean);
+  const ids = new Set(), core = new Set();
+  for (const P of ps) {
+    for (const x of [...P.lut, ...P.placed]) if (S.byId.has(x)) ids.add(x);
+    for (const l of P.lut) {
+      for (const u of S.up.get(l) ?? []) if (S.byId.get(u)?.plane === "hdl" && core.size < 3000) core.add(u);
+      for (const d of S.down.get(l) ?? []) if (S.byId.get(d)?.plane === "clb") core.add(d);
+    }
+  }
+  S.sel = null; S.lineSel = null; S.cone = null; S.coneOn = false;
+  S.path = { lut: [], placed: [], multi: ps.map((P) => ({ lut: P.lut, placed: P.placed })) };
+  S.brush = ids; S.core = core;
+  S.pathInfo = `wall word ${w.label}: ${ps.length} of its ${w.paths_total} wall path${w.paths_total === 1 ? "" : "s"} (within ${S.walls.wall_x} % of CPD) drawn, ${ids.size} objects. One run; source: odin3-flow --walls with the VPR setup report.`;
+  S.mode = { type: "path" };
+  document.querySelectorAll("#wallwords tr[data-rank]").forEach((e) => e.classList.toggle("on", Number(e.dataset.rank) === rank));
+  afterSelection();
+}
+
+function buildWallsUi() {
+  const W = S.walls;
+  if (!W) return;
+  $("wallsec").style.display = "";
+  const wrows = wordRows(W.words);
+  const tr = W.trunk, ties = W.ties ?? {};
+  const bits = [`<div class="sub"><b>${escW(W.label)}</b>${W.seeds_routed > 1 ? `, ${W.seeds_routed} runs (the numbers below are run 1; medians in the table on the comparison page)` : ""}. CPD ${fmtW(W.wall.cpd_ns, 3)} ns, ${W.wall.endpoints} endpoints.</div>`,
+    `<div>${escW(classText(W))}</div>`,
+    `<div class="sub">Endpoint slack: wall height h(1) ${W.wall.h1}, h(2) ${W.wall.h2}, h(5) ${W.wall.h5}, h(10) ${W.wall.h10}; shape d10 ${fmtW(W.wall.d10_pct, 2)} %.</div>`,
+    histSvg(W.hist, W.bands), ...headroom(W).map((t) => `<div>${escW(t)}</div>`),
+    `<div class="sub">Break size ${ties.break2 ?? "n/a"} (2 %), ${ties.break5 ?? "n/a"} (5 %); break ratio ${fmtW(ties.break_ratio5, 2)}.</div>`];
+  if (tr) bits.push(`<div>Trunk: <a href="#" id="walltrunk">${escW(S.planes.lut.name[S.byId.get(tr.id)?.i] ?? tr.id)}</a> is on ${tr.paths} of ${tr.of} wall paths with a LUT (${fmtW(100 * tr.share, 0)} %).</div>`);
+  bits.push('<h2>Wall words</h2>', wrows.length ? '<table id="wallwords"><tr><td>#</td><td>HDL</td><td>2%</td><td>5%</td><td>10%</td><td>runs</td></tr>' +
+    wrows.map((r) => `<tr data-rank="${r.rank}" style="cursor:pointer" title="${r.paths} wall paths; click to draw them and light up their HDL lines"><td>${r.rank}</td><td>${escW(r.label)}</td><td>${r.e2}</td><td>${r.e5}</td><td>${r.e10}</td><td>${r.share === null || r.share === undefined ? "" : fmtW(100 * r.share, 0) + " %"}</td></tr>`).join("") + "</table>"
+    : '<div class="sub">no endpoint inside the 5 % wall</div>');
+  for (const n of W.notes ?? []) bits.push(`<div class="sub">${escW(n)}</div>`);
+  $("wallbody").innerHTML = bits.join("");
+  $("wallbody").querySelectorAll("tr[data-rank]").forEach((r) => r.addEventListener("click", () => {
+    const rank = Number(r.dataset.rank), w = W.words.find((x) => x.rank === rank);
+    showWord(rank);
+    if (w?.file && S.texts[w.file] && S.srcFile !== w.file) showFile(w.file);
+  }));
+  $("walltrunk")?.addEventListener("click", (e) => { e.preventDefault(); if (S.byId.has(W.trunk.id)) select(W.trunk.id); });
 }
 
 function coneSeeds() {
@@ -1627,6 +1684,7 @@ function legend() {
   $("buspanel").style.display = name === "@bus" ? "block" : "none";
   if (name === "@bus") { $("legend").style.display = "none"; $("cover").innerHTML = ""; fillBusList(); return; }
   if (name === "@an") { $("legend").style.display = "none"; $("cover").innerHTML = anLegend(); return; }
+  if (name === "@ball") { $("legend").style.display = "none"; $("cover").innerHTML = ballLegend(); return; }
   if (name === "@cluster" || name === "@role") { $("legend").style.display = "none"; $("cover").innerHTML = name === "@role" ? roleLegend() : clusterLegend(); return; }
   $("legend").style.display = name ? "block" : "none";
   if (!name) { coverLegend(); return; }
@@ -1640,6 +1698,11 @@ function legend() {
   coverLegend();
   $("unit").textContent = `${meta(name).unit}; grey = not measured. ${meta(name).measurer}` +
     (meta(name).clip ? `. The colour range ends at the ${Math.round(meta(name).clip * 100)}th percentile; larger values show the top colour (clock nets toggle twice per cycle).` : "");
+}
+function ballLegend() {
+  const ids = S.walls?.balls_in_bundle ?? [], big = ids.slice(0, 12);
+  return big.map((b) => `<span style="color:${ballCss(b)}">&#9632;</span> ball ${b}`).join(" ") + (ids.length > big.length ? ` and ${ids.length - big.length} more` : "") +
+    '<div class="sub">Critical balls: connected groups of LUTs that are near-critical (criticality 0.80 or more) often enough to reach a criticality index of 0.20 or more over the runs; grey = in no ball.</div>';
 }
 const roleLegend = () => '<span style="color:#ff4fd8">&#9632;</span> flip-flop <span style="color:#ffb454">&#9632;</span> latched node (drives a D input) ' +
   '<span style="color:#4cd9a0">&#9632;</span> drives a primary output <span style="color:#8fc1ff">&#9632;</span> other; grey = no delay level';
@@ -1702,6 +1765,7 @@ function fillMetricSelects() {
     const el = $(id), cur = el.value;
     fillSelect(el, names, none);
     if (id === "colour" && S.cl) el.insertAdjacentHTML("beforeend", '<option value="@cluster">cluster (current source)</option><option value="@role">role: FF, latched node, PO</option>');
+    if (id === "colour" && S.planes.lut?.metrics.ball_id) el.insertAdjacentHTML("beforeend", '<option value="@ball">critical ball (hue per ball)</option>');
     if (id === "colour" && S.an) el.insertAdjacentHTML("beforeend", '<option value="@an">graph analytics: cluster</option>');
     if (id === "colour" && S.man.buses?.length) el.insertAdjacentHTML("beforeend", '<option value="@bus">bus (hue per bus, shade per bit)</option>');
     if (names.includes(cur)) el.value = cur;
@@ -2215,6 +2279,7 @@ function buildUi() {
   $("depthpreset").addEventListener("click", () => setColour("logic_level"));
   buildGraphUi();
   buildPathsUi();
+  buildWallsUi();
   buildCircuitUi();
   document.querySelectorAll("button[data-tgl]").forEach((b) => b.addEventListener("click", () => togglePanel(b.dataset.tgl)));
   applyPanels();
@@ -2323,7 +2388,7 @@ async function main() {
   loop();
   try { await applyUrl(parseQuery(location.search)); } catch (e) { console.error("deep link:", e); }
   document.body.dataset.ready = "1";
-  window.__o3viz = { S, switchActivity, scCompare, scSnap, scFill, groupClick, anOrbitHeat, anPickClustering, anInstances, anClusterGroup, fillAnList, setBits: (on) => { S.bits = on; $("bits").checked = on; refreshAll(); }, selectEdge, showGraph, scoapColour, drawGraphs, khopEdges, changeAnchor, selectCell, showCircuit, characterize, setCluster: (k) => { $("csrc").value = k; $("csrc").dispatchEvent(new Event("change")); }, setCompare: (on, k) => { $("ccompare").checked = on; if (k) $("csrc2").value = k; showCircuit(); }, togglePanel, panelState: () => ({ ...panels }), select, selectBus, tierCounts, setFF: (m) => { S.ff = m; $("ffmode").value = m; refreshAll(); }, selectLines, planeCounts, coverage, focusPlane, soloPlane, showPath, updateCone, markLines, setCone: async (dir, depth) => { $("pathsrc").value = "cone"; showPathPanel(); S.coneOn = true; $("conedir").value = dir; $("conedepth").value = String(depth); await updateCone(); markLines(); }, marksOf: () => Object.fromEntries([...marks].map(([f, m]) => [f, Object.fromEntries(m)])), cam: () => ({ target: controls.target.toArray(), pos: camera.position.toArray() }), wheelAt: (x, y, dy) => wheelZoom({ preventDefault() {}, clientX: x, clientY: y, deltaY: dy, deltaMode: 0 }), discover, setView, setGroupMode, discoverMatrix, brushAll: (p) => { S.brush = new Set(S.planes[p].ids.slice(0, 30)); S.core = new Set(); refreshAll(); },
+  window.__o3viz = { S, showWord, switchActivity, scCompare, scSnap, scFill, groupClick, anOrbitHeat, anPickClustering, anInstances, anClusterGroup, fillAnList, setBits: (on) => { S.bits = on; $("bits").checked = on; refreshAll(); }, selectEdge, showGraph, scoapColour, drawGraphs, khopEdges, changeAnchor, selectCell, showCircuit, characterize, setCluster: (k) => { $("csrc").value = k; $("csrc").dispatchEvent(new Event("change")); }, setCompare: (on, k) => { $("ccompare").checked = on; if (k) $("csrc2").value = k; showCircuit(); }, togglePanel, panelState: () => ({ ...panels }), select, selectBus, tierCounts, setFF: (m) => { S.ff = m; $("ffmode").value = m; refreshAll(); }, selectLines, planeCounts, coverage, focusPlane, soloPlane, showPath, updateCone, markLines, setCone: async (dir, depth) => { $("pathsrc").value = "cone"; showPathPanel(); S.coneOn = true; $("conedir").value = dir; $("conedepth").value = String(depth); await updateCone(); markLines(); }, marksOf: () => Object.fromEntries([...marks].map(([f, m]) => [f, Object.fromEntries(m)])), cam: () => ({ target: controls.target.toArray(), pos: camera.position.toArray() }), wheelAt: (x, y, dy) => wheelZoom({ preventDefault() {}, clientX: x, clientY: y, deltaY: dy, deltaMode: 0 }), discover, setView, setGroupMode, discoverMatrix, brushAll: (p) => { S.brush = new Set(S.planes[p].ids.slice(0, 30)); S.core = new Set(); refreshAll(); },
     setEdges: async (m, h) => { S.edgeMode = m; S.hops = h ?? 1; await ensureEdges(); drawEdges(); }, setMorph: (a, b, m) => { S.morph = { a, b, m }; refreshAll(); }, addExpr, addAgg, setHeight: (n) => { S.height = n; $("height").value = n; refreshAll(); },
     setAnchor: async (n) => { $("anchor").value = n; $("anchor").dispatchEvent(new Event("change")); }, setColour,
     setSize: (n) => { S.size = n; $("size").value = n; refreshAll(); }, stop: () => { controls.autoRotate = false; } };

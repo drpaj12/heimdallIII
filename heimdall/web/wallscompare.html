@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@@TITLE@@</title>
+<style>
+  :root { color-scheme: dark; --bg:#14171c; --panel:#1d2229; --line:#323a45; --fg:#d8dee6; --dim:#8b96a3; --acc:#ffb454; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:16px; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:13px; margin:18px 0 6px; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; }
+  .banner { background:#7a2b1f; color:#fff; padding:6px 12px; font-weight:600; }
+  .sub { color:var(--dim); font-size:12px; }
+  .row { display:flex; flex-wrap:wrap; gap:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:10px 12px; }
+  label { margin-right:12px; white-space:nowrap; }
+  table { border-collapse:collapse; width:100%; font-size:13px; } th, td { padding:3px 8px; border-bottom:1px solid #2a313b; text-align:right; }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align:left; } th { color:var(--dim); cursor:pointer; user-select:none; }
+  .k-tall { color:#e5484d; } .k-medium { color:#ffb454; } .k-short { color:#5fa8ff; }
+  svg text { font-family:inherit; } a { color:#8fc1ff; }
+</style>
+</head>
+<body>
+<div class="banner">LOCAL ONLY: study data, not for deployment until the paper</div>
+<main>
+<h1>@@TITLE@@</h1>
+<div class="sub">One point per design. The wall height h5 is the number of timing endpoints within 5 % of the critical path delay (CPD) of the worst one; the break size is the fewest LUTs whose removal cuts every path of that wall. When a design has several runs the values are medians over the runs. Definitions: help.html of the viewer.</div>
+<h2>Filters</h2>
+<div class="card" id="filters"></div>
+<h2>Plots</h2>
+<div class="row">
+  <div class="card"><div class="sub">wall height h5 (x) against break size (y), log axes</div><div id="p1"></div></div>
+  <div class="card"><div class="sub">HDL words in the 5 % wall (x) against bits per word (y)</div><div id="p2"></div></div>
+  <div class="card"><div class="sub">class counts</div><div id="classes"></div><div class="sub" id="nrows"></div></div>
+</div>
+<h2>Designs</h2>
+<div class="card"><table id="tab"></table></div>
+<script>
+/*@@WALLSVIEW@@*/
+</script>
+<script>
+const ROWS = /*@@ROWS@@*/[];
+const state = { groups: new Set(groupsOf(ROWS)), sizes: new Set(), sort: "h5", desc: true };
+const COLS = [["design", "design"], ["source", "source"], ["group", "group"], ["luts", "LUTs"], ["h5", "h5"], ["h10", "h10"], ["break5", "break5"], ["words5", "words"], ["bits_per_word5", "bits/word"], ["max_bits5", "max bits"], ["trunk5", "trunk"], ["balls", "balls"], ["klass", "class"], ["runs", "runs"]];
+function draw() {
+  const rows = filterRows(ROWS, state.groups, state.sizes);
+  document.getElementById("p1").innerHTML = scatterSvg(rows, "h5", "break5", { log: true, xlabel: "wall height h5 (endpoints, log)", ylabel: "break size (LUTs, log)" });
+  document.getElementById("p2").innerHTML = scatterSvg(rows, "words5", "bits_per_word5", { xlabel: "HDL words in the 5 % wall", ylabel: "bits per word" });
+  const bs = classCountsBySource(rows);
+  document.getElementById("classes").innerHTML = "<table>" + "<tr><td></td>" + CLASSES.map((k) => `<td class="k-${k}">${k}</td>`).join("") + "</tr>" +
+    Object.entries(bs).map(([src, c]) => `<tr><td>${escW(src)} (${c.n})</td>` + CLASSES.map((k) => `<td class="k-${k}"><b>${c[k]}</b></td>`).join("") + "</tr>").join("") + "</table>";
+  document.getElementById("nrows").textContent = `${rows.length} rows (one per design and source) of ${ROWS.length}, ${designCount(rows)} designs. A row with several runs shows medians. Class from h5: tall 10 or more, medium 4 to 9, short 3 or fewer. Counts are per source; a design in two sources is counted in each.`;
+  const s = state.sort, sorted = [...rows].sort((a, b) => ((a[s] ?? -1) < (b[s] ?? -1) ? 1 : -1) * (state.desc ? 1 : -1));
+  document.getElementById("tab").innerHTML = "<tr>" + COLS.map(([k, t]) => `<th data-k="${k}">${t}${state.sort === k ? (state.desc ? " v" : " ^") : ""}</th>`).join("") + "</tr>" +
+    sorted.map((r) => "<tr>" + COLS.map(([k]) => k === "klass" ? `<td class="k-${escW(r.klass ?? "")}">${escW(r.klass ?? "n/a")}</td>` : `<td>${escW(typeof r[k] === "number" ? fmtW(r[k], 2) : (r[k] ?? "n/a"))}</td>`).join("") + "</tr>").join("");
+  document.querySelectorAll("#tab th").forEach((th) => th.addEventListener("click", () => { const k = th.dataset.k; state.desc = state.sort === k ? !state.desc : true; state.sort = k; draw(); }));
+}
+function filters() {
+  const f = document.getElementById("filters");
+  const box = (kind, v, on) => `<label><input type="checkbox" data-kind="${kind}" data-v="${escW(v)}"${on ? " checked" : ""}> ${escW(v)}</label>`;
+  f.innerHTML = "<b>group</b> " + groupsOf(ROWS).map((g) => box("g", g, true)).join("") +
+    (sizesOf(ROWS).length ? "<br><b>size</b> " + sizesOf(ROWS).map((g) => box("s", g, false)).join("") + ' <span class="sub">(none ticked: all sizes)</span>' : "");
+  f.querySelectorAll("input").forEach((i) => i.addEventListener("change", () => {
+    const set = i.dataset.kind === "g" ? state.groups : state.sizes;
+    if (i.checked) set.add(i.dataset.v); else set.delete(i.dataset.v);
+    draw();
+  }));
+}
+filters(); draw();
+</script>
+</main>
+</body>
+</html>

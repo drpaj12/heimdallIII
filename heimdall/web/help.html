@@ -54,6 +54,7 @@ For worked examples with screenshots, see <a href="guide.html"><b>How to use Hei
   <li><a href="#keys">Keyboard shortcuts</a></li>
   <li><a href="#limits">Known limits per plane</a></li>
   <li><a href="#links-url">Deep links: URL parameters</a></li>
+  <li><a href="#walls">Slack walls and critical balls</a></li>
 </ol></nav>
 
 <h2 id="update94">What's new (v0.9.4): a new upload takes effect on the next load</h2>
@@ -487,6 +488,60 @@ malformed value. Example:</p>
 </table>
 <p>Selection and view parameters are applied in a fixed order: panels, graphs, anchor, cluster sources, colour channels, selection, cone, view,
 solo, focus, zoom. The case tiers need no parameter: a line selection inside a <code>case</code> item shows them.</p>
+<h2 id="walls">15. Slack walls and critical balls</h2>
+<p>When a flow was run with <code>odin3-flow --walls</code> (several VPR seeds for the balls), <code>heimdall export</code> carries the result into
+the bundle and the right panel shows a <b>Slack wall</b> section: the class, the endpoint slack histogram with the 1, 2, 5 and 10 % bands marked,
+the headroom sentences, the trunk and the wall words. A click on a wall word draws the wall paths of that word and lights up their HDL lines;
+a click on the trunk selects the trunk LUT. <b>Colour</b> offers "critical ball (hue per ball)" and the metrics below. This is study data until the
+paper: the public site build (<code>heimdall site</code>) leaves it out; <code>--with-walls</code> makes a local-only site, and
+<code>heimdall walls-page</code> makes one local comparison page of many designs.</p>
+<table>
+<tr><th>Metric</th><th>Meaning</th></tr>
+<tr><td><code>wall_member</code></td><td>1 = on a setup path to an endpoint within 5 % of the critical path delay (CPD) of the worst one, in the exported run</td></tr>
+<tr><td><code>wall_word</code></td><td>rank of the wall word most of those paths end in (1 = most endpoints in the wall)</td></tr>
+<tr><td><code>trunk</code></td><td>1 = the LUT that most 5 % wall paths run through</td></tr>
+<tr><td><code>ball_id</code></td><td>critical ball number (empty outside a ball; an HDL construct takes the lowest ball of its LUTs)</td></tr>
+<tr><td><code>rho_n</code>, <code>rho_c</code></td><td>criticality index over the runs: near-critical, and on the worst path</td></tr>
+<tr><td><code>cruciality</code></td><td>correlation of the LUT's path delay with CPD over the runs (10 or more runs)</td></tr>
+</table>
+<h3>Terms</h3>
+<ul>
+<li><b>Slack wall.</b> The pile of timing endpoints, and the paths to them, whose slack is within a small margin of the worst slack. If the pile is
+tall, the clock cannot get faster unless many paths get faster together. The picture of a wall in the slack histogram is from Bai, Visweswariah,
+Strenski and Hathaway, "Uncertainty-aware circuit optimization", DAC 2002 (DOI 10.1109/DAC.2002.1012594), who use it as a figure of speech. Using it as a
+measured characteristic of a benchmark is ours.</li>
+<li><b>Wall height h(x).</b> The number of endpoints within x % of CPD of the worst one, for x = 1, 2, 5, 10. Slack is as in VPR placement
+(Marquardt, Betz and Rose, FPGA 2000, DOI 10.1145/329166.329208): required time minus arrival time; the margin is relative to CPD, the normaliser
+VPR uses in its criticality, 1 minus slack over CPD. The endpoint-count definition and the percent margins are ours.</li>
+<li><b>Class.</b> From h(5): tall at 10 or more endpoints, medium at 4 to 9, short at 3 or fewer. The class of one run is a flag; the class of the median
+over seeds is the better statement (5 runs for the number, 10 for the class).</li>
+<li><b>HDL word.</b> The piece of source an endpoint comes from: a register or output name, or the <code>file:line</code> of the statement. The
+viewer matches a path's endpoint to a word by that name or by the first source span of the endpoint's object; an endpoint it cannot match is
+left out of the word lists and of <code>wall_word</code> (the counts in the table come from Odin III and are never recomputed).</li>
+<li><b>Critical ball.</b> A connected group of near-critical LUTs, joined by the nets between them, whose near-critical paths share logic and move together
+from one placement to the next. The wall counts paths; the ball says how they are tied together: the same wall height can be thirty independent bit
+paths (many balls, no single fix) or thirty paths through one trunk (one ball, one fix point). The term is ours; no earlier use was found. That
+near-critical paths are correlated through shared logic is standard in statistical timing (Visweswariah et al., DAC 2004, DOI 10.1145/996566.996663),
+and that near-optimal paths can be many and almost disjoint is the multiple-valleys picture of Chatterjee (arXiv 0810.4221) and Ahlberg, Deijfen and
+Sfragara (arXiv 2302.11367).</li>
+<li><b>Trunk.</b> The stretch of logic that many near-critical paths of one ball share. Fixing it speeds all those paths at once. The panel names the LUT
+the most wall paths run through (ours).</li>
+<li><b>Break size.</b> The fewest LUTs whose removal cuts every wall path (computed by Odin III as a vertex cut, Menger). It echoes the shifting
+bottleneck of Adams, Balas and Zawack, Management Science 1988 (DOI 10.1287/mnsc.34.3.391): fix the worst machine and another becomes the bottleneck.
+The break ratio is the break size over h(x). Ours.</li>
+<li><b>Criticality index.</b> The probability that an element is on the critical path: Van Slyke, Operations Research 1963 (DOI 10.1287/opre.11.5.839); the
+index of an activity as the sum over the paths containing it, Dodin and Elmaghraby, Management Science 1985 (DOI 10.1287/mnsc.31.2.207); as a
+criticality probability of each edge or node of a timing graph, Visweswariah et al. 2004. Here the randomness is the VPR seed and the index is the
+share of runs in which the LUT is near-critical (criticality 0.80 or more), with a Beta(0.5, 0.5) prior: <code>rho_n</code>. VPR's own
+"criticality" is a different thing, a number from slack. Call that one "VPR criticality".</li>
+<li><b>Cruciality index.</b> The correlation between an element's delay and the overall delay (Williams, J. Operational Research Society 1992, DOI
+10.1057/jors.1992.50, who argues the criticality index alone is too narrow). Who first gave the correlation form is not verified here; for us it is the
+correlation, across the placements, of the delay of the longest path through the LUT with CPD.</li>
+</ul>
+<p class="dim">Limits: one clock (a multi-clock design is flagged in Odin III's record); the wall is measured out to 10 % in the setup report, which the viewer
+reads at most as far as the bundle's <code>paths.json</code> goes (a difference from the Odin III counts is printed under the panel); the per-object
+metrics are of run 1, the ball metrics of all runs.</p>
+
 </main>
 </body>
 </html>
