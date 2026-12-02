@@ -39,10 +39,17 @@ export function histSvg(hist, bands = [1, 2, 5, 10], w = 300, h = 120) {
 export function headroom(rec) {
   const hd = rec?.headroom;
   if (!hd) return [];
-  return [2, 5].filter((x) => hd[`gain${x}`]).map((x) => {
+  const out = [2, 5].filter((x) => hd[`gain${x}`]).map((x) => {
     const g = hd[`gain${x}`];
     return `To gain ${x} % of CPD speed up ${g.E} endpoint${g.E === 1 ? "" : "s"} in ${g.W} HDL word${g.W === 1 ? "" : "s"} through at least ${g.B} shared LUT${g.B === 1 ? "" : "s"}.`;
   });
+  if ("removal_gain_pct" in hd) {
+    const r = hd.removal_gain_pct;
+    if (r === null || r === undefined) out.push("Removal gain: not defined (every listed path shares a LUT with the worst path).");
+    else if (r === 0) out.push("Removal gain 0 %: " + (hd.removal_gain_note || "another path ties with the worst path, so removing it alone gains nothing."));
+    else out.push(`Removal gain: CPD would fall by ${Number(r).toFixed(2)} % if the worst path alone were removed.`);
+  }
+  return out;
 }
 
 // the class with its caveat: one run is a flag, the median over seeds is the better statement

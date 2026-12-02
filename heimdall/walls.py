@@ -76,7 +76,7 @@ def load(flow: Path) -> WallsData | None:
         rec = json.loads((d / "walls.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise WallsError(f"{d / 'walls.json'}: {e}") from e
-    if not isinstance(rec, dict) or "wall" not in rec:
+    if not isinstance(rec, dict) or not isinstance(rec.get("wall"), dict):
         raise WallsError(f"{d / 'walls.json'}: no wall record")
     return WallsData(
         rec,
@@ -267,6 +267,7 @@ def apply(
             f"read from {data.where}: no walls/ in the flow (two-pass run); these are the seeds "
             "of pass 1, so objects of pass 2 may not match"
         )
+    notes.extend(_record_notes(rec))
     cols: dict[str, dict[str, float]] = {n: {} for n in METRIC_NAMES}
     local = {oid: oid.split("/", 1)[-1] for oid in lut.ids}
     if an:
@@ -341,6 +342,7 @@ def apply(
         "name_map": rec.get("name_map"),
         "seeds_requested": rec.get("seeds_requested", 1),
         "seeds_routed": rec.get("seeds_routed", 1),
+        "failed_seeds": _list(rec.get("failed_seeds")),
         "seeds": _seeds(rec.get("seeds")),
         "hist": an.get("hist"),
         "wall_x": WALL_X,
@@ -352,6 +354,45 @@ def apply(
         "dir": data.where,
         "notes": notes,
     }
+
+
+def _list(v: Any) -> list[Any]:
+    return v if isinstance(v, list) else []
+
+
+def _record_notes(rec: dict[str, Any]) -> list[str]:
+    """Caveats the numbers of the panel need, read from the walls.json record of Odin III."""
+    notes: list[str] = []
+    rep = rec.get("report")
+    rep = rep if isinstance(rep, dict) else {}
+    if rep.get("truncated"):
+        sat = rep.get("saturated_at") or []
+        which = (
+            f" (margins {', '.join(f'{x} %' for x in sat)})"
+            if isinstance(sat, list) and sat
+            else ""
+        )
+        notes.append(
+            "the setup report was cut: wall heights and word counts are lower bounds" + which
+        )
+    if rep.get("multi_clock"):
+        notes.append(
+            str(rep.get("multi_clock_note") or "the wall is over all clock domains together")
+            + f" ({rep.get('clocks', 'several')} clocks)"
+        )
+    failed = rec.get("failed_seeds")
+    if isinstance(failed, list) and failed:
+        req = rec.get("seeds_requested", len(failed))
+        notes.append(
+            f"{len(failed)} of {req} requested seeds did not route and are left out of the "
+            "statistics over the seeds"
+        )
+    if rec.get("name_map") is False:
+        notes.append(
+            "the run had no name map: every endpoint is its own word, so the wall words and "
+            "the word counts of the headroom are not meaningful"
+        )
+    return notes
 
 
 def _seeds(s: dict[str, Any] | None) -> dict[str, Any] | None:

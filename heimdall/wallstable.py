@@ -40,6 +40,8 @@ def _med(block: Any) -> float | None:
 def row_of_record(rec: dict[str, Any], design: str, group: str, luts: int | None) -> dict[str, Any]:
     """A row from the walls.json record of one flow run: the medians over the seeds when the run has
     them, else the single run."""
+    if not isinstance(rec.get("wall"), dict):
+        raise TableError(f"{design or 'record'}: not a walls.json record (no wall block)")
     wall = rec["wall"]
     seeds = rec.get("seeds") or {}
     sw: dict[str, Any] = seeds["wall"] if isinstance(seeds.get("wall"), dict) else {}
@@ -192,7 +194,8 @@ def _flow_luts(walls_dir: Path) -> int | None:
     for up in (walls_dir.parent, walls_dir.parent.parent):  # pass1/walls: the flow is two up
         s = up / "summary.json"
         if s.is_file():
-            v = _read(s).get("luts")
+            d = _read(s)
+            v = d.get("luts") if isinstance(d, dict) else None
             return int(v) if isinstance(v, int | float) else None
     return None
 
@@ -238,7 +241,10 @@ def rows_of(path: Path, design: str = "", group: str = "") -> list[dict[str, Any
         if sd is not None:
             rows.extend(rows_of(sub, "", group))
     for f in sorted(path.glob("*.json")):
-        rows.extend(rows_of(f, f.stem, group))
+        try:
+            rows.extend(rows_of(f, f.stem, group))
+        except TableError:
+            continue  # a stray manifest.json or summary.json is not a walls record
     if not rows:
         raise TableError(f"{path}: no walls data found")
     return rows
@@ -278,6 +284,12 @@ def page_html(rows: list[dict[str, Any]], title: str = "Slack walls: benchmark c
 def write_page(out: Path, rows: list[dict[str, Any]], title: str = "") -> None:
     """Write the page; refuse to put study data into a directory that holds a public site."""
     d = out.resolve().parent
-    if (d / "_assets").is_dir() and not (d / LOCAL_MARK).is_file():
-        raise TableError(f"{d} holds a built site: the wall page is local only, write it elsewhere")
+    for up in (d, *d.parents):
+        built = (up / "_assets").is_dir() or (up / "bundle" / "manifest.json").is_file()
+        built = built or (up / "manifest.json").is_file()
+        if built and not (up / LOCAL_MARK).is_file():
+            raise TableError(
+                f"{up} is, or is inside, a built site: the wall page is local only, "
+                "write it elsewhere"
+            )
     out.write_text(page_html(rows, title) if title else page_html(rows), encoding="utf-8")

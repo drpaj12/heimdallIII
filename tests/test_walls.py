@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from heimdall import export, serve, site, walls, wallstable
+from heimdall import export, flows, serve, site, walls, wallstable
 
 DATA = Path(__file__).resolve().parent / "data"
 FLOW = DATA / "flow"
@@ -112,6 +112,46 @@ class TestBundle(unittest.TestCase):
             notes = json.loads((out / "walls.json").read_text())["notes"]
             self.assertTrue(any(n.startswith("h10:") for n in notes))
 
+    def test_record_caveats_are_noted(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            f = flow / "walls" / "walls.json"
+            rec = json.loads(f.read_text())
+            rec["report"].update(
+                truncated=True,
+                saturated_at=[2],
+                multi_clock=True,
+                clocks=2,
+                multi_clock_note="the wall is over all clock domains together",
+            )
+            rec["failed_seeds"] = [{"seed": 3, "W": 40, "reason": "unroutable"}]
+            rec["seeds_requested"] = 3
+            rec["name_map"] = False
+            rec["headroom"]["removal_gain_pct"] = None
+            f.write_text(json.dumps(rec))
+            out = Path(d) / "b"
+            export_to(flow, out)
+            w = json.loads((out / "walls.json").read_text())
+            text = " ".join(w["notes"])
+            self.assertIn("lower bounds", text)
+            self.assertIn("all clock domains", text)
+            self.assertIn("1 of 3 requested seeds", text)
+            self.assertIn("no name map", text)
+            self.assertEqual(w["failed_seeds"][0]["seed"], 3)
+            self.assertTrue(w["headroom"]["removal_gain_pct"] is None)
+            self.assertIn("removal_gain_pct", w["headroom"])
+
+    def test_default_export_has_no_walls(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            out = Path(d) / "b"
+            man = export.export_bundle(flow, out, "test:t", [DATA / "src"])
+            self.assertNotIn("walls", man)
+            self.assertFalse((out / "walls.json").exists())
+            out2 = Path(d) / "c"
+            man2 = flows.export_flow(flow, out2, "test:t", [DATA / "src"])
+            self.assertNotIn("walls", man2)
+
     def test_no_walls_dir_changes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             flow = make_flow(Path(d), with_walls=False)
@@ -158,6 +198,69 @@ class TestPublicGuard(unittest.TestCase):
             (out / "micro-t" / "bundle" / "walls.json.gz.000").write_bytes(b"x")
             with self.assertRaises(site.SiteError):
                 site.assert_public(out)
+
+    def _public(self, d: str) -> Path:
+        flow = make_flow(Path(d), with_walls=False)
+        out = Path(d) / "site"
+        spec = site.Spec("micro", "t", flow, (DATA / "src",), "x")
+        site.build_site(out, "", [spec], analyse=False)
+        return out
+
+    def test_guard_catches_leak_in_plane_part(self) -> None:
+        import gzip
+
+        with tempfile.TemporaryDirectory() as d:
+            out = self._public(d)
+            bundle = out / "micro-t" / "bundle"
+            part = sorted(bundle.glob("planes/lut.json.gz.*"))[0]
+            blob = gzip.decompress(
+                b"".join(p.read_bytes() for p in sorted(bundle.glob("planes/lut.json.gz.*")))
+            )
+            data = json.loads(blob)
+            data["metrics"] = {"wall_member": [1.0]}
+            for p in bundle.glob("planes/lut.json.gz.*"):
+                p.write_bytes(b"")
+            part.write_bytes(gzip.compress(json.dumps(data).encode()))
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+
+    def test_guard_catches_leak_in_manifest_metrics_and_js(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = self._public(d)
+            mf = out / "micro-t" / "bundle" / "manifest.json"
+            man = json.loads(mf.read_text())
+            man["metrics"].append({"name": "cruciality", "plane": "lut"})
+            mf.write_text(json.dumps(man))
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+            mf.write_text(json.dumps({**man, "metrics": []}))
+            site.assert_public(out)
+            (out / "extra.js").write_text('const x = {"rho_n": [0.5]};')
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+
+    def test_marker_does_not_exempt_a_public_build(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = self._public(d)
+            (out / site.LOCAL_MARK).write_text("local")
+            (out / "micro-t" / "bundle" / "extra.json").write_text('{"trunk": 1}')
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+            site.assert_public(out, allow_local=True)
+
+    def test_extend_of_marked_site_is_refused_without_walls(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            old = Path(d) / "old"
+            spec = site.Spec("micro", "t", flow, (DATA / "src",), "x")
+            site.build_site(old, "", [spec], analyse=False, with_walls=True)
+            spec2 = site.Spec("micro", "u", flow, (DATA / "src",), "x")
+            with self.assertRaises(site.SiteError):
+                site.build_site(Path(d) / "new", "", [spec2], analyse=False, extend=old)
+            self.assertFalse((Path(d) / "new").exists())
+            site.build_site(
+                Path(d) / "new2", "", [spec2], analyse=False, extend=old, with_walls=True
+            )
 
     def test_local_build_is_marked(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -215,6 +318,18 @@ class TestPage(unittest.TestCase):
                 wallstable.write_page(Path(d) / "cmp.html", [])
             (Path(d) / site.LOCAL_MARK).write_text("local")
             wallstable.write_page(Path(d) / "cmp.html", [])
+
+    def test_refuses_anywhere_inside_a_built_site(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "_assets").mkdir()
+            deep = Path(d) / "a" / "b"
+            deep.mkdir(parents=True)
+            with self.assertRaises(wallstable.TableError):
+                wallstable.write_page(deep / "cmp.html", [])
+            (Path(d) / "m").mkdir()
+            (Path(d) / "m" / "manifest.json").write_text("{}")
+            with self.assertRaises(wallstable.TableError):
+                wallstable.write_page(Path(d) / "m" / "cmp.html", [])
 
     def test_single_run_aliases_and_derived_class(self) -> None:
         one = {

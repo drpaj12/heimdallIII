@@ -1702,7 +1702,7 @@ function legend() {
 function ballLegend() {
   const ids = S.walls?.balls_in_bundle ?? [], big = ids.slice(0, 12);
   return big.map((b) => `<span style="color:${ballCss(b)}">&#9632;</span> ball ${b}`).join(" ") + (ids.length > big.length ? ` and ${ids.length - big.length} more` : "") +
-    '<div class="sub">Critical balls: connected groups of LUTs that are near-critical (criticality 0.80 or more) in at least 20 % of the runs; grey = in no ball.</div>';
+    '<div class="sub">Critical balls: connected groups of LUTs that are near-critical (criticality 0.80 or more) often enough to reach a criticality index of 0.20 or more over the runs; grey = in no ball.</div>';
 }
 const roleLegend = () => '<span style="color:#ff4fd8">&#9632;</span> flip-flop <span style="color:#ffb454">&#9632;</span> latched node (drives a D input) ' +
   '<span style="color:#4cd9a0">&#9632;</span> drives a primary output <span style="color:#8fc1ff">&#9632;</span> other; grey = no delay level';

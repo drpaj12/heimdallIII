@@ -23,6 +23,7 @@ import json
 import re
 import shutil
 import tempfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -220,18 +221,73 @@ def write_viewer_pages(site: Path, aid: str) -> int:
 
 LOCAL_MARK = "LOCAL-ONLY.txt"
 
+# Study-data keys: as quoted JSON keys or values they must not appear in a public build.
+WALL_KEYS = (
+    "wall_member",
+    "wall_word",
+    "trunk",
+    "ball_id",
+    "rho_n",
+    "rho_c",
+    "cruciality",
+    "walls",
+    "wall_x",
+    "seeds_routed",
+    "removal_gain_pct",
+    "balls_in_bundle",
+)
+_WALL_RE = re.compile(rb'"(?:' + b"|".join(k.encode() for k in WALL_KEYS) + rb')"')
+_PART_RE = re.compile(r"^(?P<base>.+\.gz)\.(?P<n>\d{3})$")
 
-def assert_public(site: Path) -> None:
-    """The public build holds no study data: no slack-wall file in any bundle (walls.json) and no
-    `walls` key in a manifest. A site made with `--with-walls` is marked local only (LOCAL_MARK) and
-    is not checked."""
-    if (site / LOCAL_MARK).is_file():
+
+def _decoded(files: list[Path]) -> bytes:
+    """The content of a file, or of the gzip parts of one (joined in order), as it will be read."""
+    raw = b"".join(f.read_bytes() for f in files)
+    try:
+        return gzip.decompress(raw)
+    except (OSError, EOFError, zlib.error):
+        return raw
+
+
+def _shipped(site: Path, f: Path) -> bool:
+    """A file under _assets/<id>/ that is byte for byte a shared viewer file: it names the metrics
+    as code, not as data."""
+    parts = f.relative_to(site).parts
+    if len(parts) < 3 or parts[0] != "_assets":
+        return False
+    src = WEB.joinpath(*parts[2:])
+    return src.is_file() and src.read_bytes() == f.read_bytes()
+
+
+def assert_public(site: Path, allow_local: bool = False) -> None:
+    """The public build holds no study data. Every file of the build is scanned by content: gzip
+    parts are joined and decompressed, and any JSON or JS or text file is searched for the
+    wall metric names and walls data keys (WALL_KEYS, as quoted keys). A walls.json by name is refused too.
+    Only a build made with `--with-walls` (allow_local, and it writes LOCAL_MARK) is exempt; a
+    marker file does not exempt a public build. Shipped viewer assets, the HDL sources of a
+    bundle and the static html pages (help, guide, viewer, which explain the terms) are not
+    scanned."""
+    if allow_local:
         return
-    for f in sorted(site.glob("*/bundle/walls.json*")):
-        raise SiteError(f"slack-wall data in a public site: {f}")
-    for m in sorted(site.glob("*/bundle/manifest.json")):
-        if '"walls"' in m.read_text(encoding="utf-8"):
-            raise SiteError(f"slack-wall data in a public site: {m}")
+    groups: dict[Path, list[Path]] = {}
+    for f in sorted(p for p in site.rglob("*") if p.is_file()):
+        rel = f.relative_to(site)
+        if rel.name.startswith("walls.json"):
+            raise SiteError(f"slack-wall data in a public site: {f}")
+        if (
+            f.suffix == ".html"
+            or _shipped(site, f)
+            or (len(rel.parts) > 2 and rel.parts[1:3] == ("bundle", "hdl"))
+        ):
+            continue
+        m = _PART_RE.match(f.name)
+        if m:
+            groups.setdefault(f.with_name(m["base"]), []).append(f)
+        else:
+            groups[f] = [f]
+    for key, files in groups.items():
+        if _WALL_RE.search(_decoded(files)):
+            raise SiteError(f"slack-wall data in a public site: {key}")
 
 
 def build_one(
@@ -373,6 +429,11 @@ def build_site(
     the index keeps its rows. Slack-wall data (study data) is left out unless `with_walls`; then the
     site is marked local only and must not be deployed (assert_public checks the public build)."""
     if extend is not None:
+        if (extend / LOCAL_MARK).is_file() and not with_walls:
+            raise SiteError(
+                f"{extend} is marked {LOCAL_MARK} (it holds slack-wall data): "
+                "--extend of it needs --with-walls, and the result stays local"
+            )
         if out.exists():
             raise SiteError(f"{out} exists: --extend needs a new directory")
         shutil.copytree(extend, out, symlinks=False)
@@ -407,7 +468,7 @@ def build_site(
     )
     order.write_order(out, aid)
     write_viewer_pages(out, aid)  # also the pages copied by --extend: they must use the new id
-    assert_public(out)
+    assert_public(out, allow_local=with_walls)
     return rows
 
 

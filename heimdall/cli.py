@@ -150,6 +150,7 @@ def _export(args: argparse.Namespace) -> int:
             args.clusters,
             Path(args.odin3) if args.odin3 else None,
             Path(args.lef) if args.lef else None,
+            with_walls=True,  # a local export of one run: the bundle is yours, not a public site
         )
     except export.ExportError as e:
         print(f"heimdall export: {e}", file=sys.stderr)

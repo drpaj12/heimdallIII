@@ -31,7 +31,7 @@ def export_flow(
     clusters_k: int | None = None,
     odin3: Path | None = None,
     lef: Path | None = None,
-    with_walls: bool = True,
+    with_walls: bool = False,
 ) -> dict[str, Any]:
     if is_silicon(flow):
         return asic.export_asic(flow, out, benchmark, src_dirs, lef)

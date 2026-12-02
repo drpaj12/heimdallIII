@@ -1126,7 +1126,7 @@ def export_bundle(
     src_dirs: list[Path],
     clusters_k: int | None = None,
     odin3: Path | None = None,
-    with_walls: bool = True,
+    with_walls: bool = False,
 ) -> dict[str, Any]:
     """Write the bundle directory `out` and return its manifest. `odin3` replaces the program of
     the flow's own Odin III command line in the extra dump run (for a build with `write_graph`)."""

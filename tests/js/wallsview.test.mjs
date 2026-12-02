@@ -77,3 +77,10 @@ test("log axis has no zero tick unless a zero is drawn, and draws it on a floor 
   assert.equal((svg.match(/<circle /g) ?? []).length, 2);
   assert.match(svg, /log; 0 on the axis line/);
 });
+
+test("headroom shows the removal gain in its three cases", () => {
+  const g = { gain2: { E: 1, W: 1, B: 1 } };
+  assert.match(headroom({ headroom: { ...g, removal_gain_pct: null } }).at(-1), /not defined/);
+  assert.match(headroom({ headroom: { ...g, removal_gain_pct: 0, removal_gain_note: "a path ties" } }).at(-1), /0 %: a path ties/);
+  assert.match(headroom({ headroom: { ...g, removal_gain_pct: 3.456 } }).at(-1), /3\.46 %/);
+});
