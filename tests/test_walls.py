@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import tempfile
@@ -9,7 +10,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from heimdall import export, site, walls, wallstable
+from heimdall import export, serve, site, walls, wallstable
 
 DATA = Path(__file__).resolve().parent / "data"
 FLOW = DATA / "flow"
@@ -226,6 +227,46 @@ class TestPage(unittest.TestCase):
     def test_no_data(self) -> None:
         with tempfile.TemporaryDirectory() as d, self.assertRaises(wallstable.TableError):
             wallstable.collect([d])
+
+
+class TestHelpAndViewer(unittest.TestCase):
+    def test_help_defines_the_terms(self) -> None:
+        text = (serve.WEB / "help.html").read_text()
+        self.assertIn('id="walls"', text)
+        for term in ("Slack wall", "Wall height", "Critical ball", "Trunk", "Break size"):
+            self.assertIn(term, text)
+        for doi in ("10.1109/DAC.2002.1012594", "10.1287/opre.11.5.839", "10.1057/jors.1992.50"):
+            self.assertIn(doi, text)
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs playwright and chromium")
+    def test_panel_loads_and_word_click_works(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        spec = importlib.util.spec_from_file_location("shot", root / "tools" / "shot.py")
+        assert spec is not None and spec.loader is not None
+        shot = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(shot)
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            out = Path(d) / "b"
+            export_to(flow, out)
+            results: list[Any] = []
+            errors = shot.shoot(
+                out,
+                Path(d) / "s.png",
+                "@ball",
+                "",
+                evals=[
+                    "window.__o3viz.showWord(1)",
+                    "[document.getElementById('wallsec').style.display,"
+                    " document.querySelectorAll('#wallwords tr[data-rank]').length,"
+                    " window.__o3viz.S.brush.size]",
+                ],
+                results=results,
+            )
+            self.assertEqual(errors, [])
+            self.assertEqual(results[-1][0], "")
+            self.assertEqual(results[-1][1], 1)
+            self.assertGreater(results[-1][2], 0)
 
 
 if __name__ == "__main__":
