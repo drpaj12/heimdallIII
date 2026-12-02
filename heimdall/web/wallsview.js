@@ -23,10 +23,12 @@ export function histSvg(hist, bands = [1, 2, 5, 10], w = 300, h = 120) {
   bars.forEach((c, i) => {
     if (c > 0) s += `<rect x="${(L + i * bw).toFixed(1)}" y="${y(c).toFixed(1)}" width="${Math.max(bw - 1, 1).toFixed(1)}" height="${(ph * c / top).toFixed(1)}" fill="${i === n ? "#6d7f99" : "#8fc1ff"}"><title>${i === n ? "beyond " + n : i + " to " + (i + 1)} % of CPD: ${c} endpoint${c === 1 ? "" : "s"}</title></rect>`;
   });
+  let k = 0;
   for (const x of bands) {
     if (x > n) continue;
+    const ly = 16 + (k++ % 2) * 11;
     const px = (L + x * bw).toFixed(1);
-    s += `<line x1="${px}" x2="${px}" y1="6" y2="${6 + ph}" stroke="${BAND_COL[x] ?? "#fff"}" stroke-dasharray="3 2"/><text x="${px}" y="${h - 4}" font-size="10" fill="${BAND_COL[x] ?? "#fff"}" text-anchor="middle">${x}%</text>`;
+    s += `<line x1="${px}" x2="${px}" y1="6" y2="${6 + ph}" stroke="${BAND_COL[x] ?? "#fff"}" stroke-dasharray="3 2"/><text x="${(Number(px) + 2).toFixed(1)}" y="${ly}" font-size="10" fill="${BAND_COL[x] ?? "#fff"}">${x}%</text>`;
   }
   s += `<line x1="${L}" x2="${w - 6}" y1="${6 + ph}" y2="${6 + ph}" stroke="#6d7f99"/><text x="${L - 3}" y="14" font-size="10" fill="#8b96a3" text-anchor="end">${top}</text><text x="${L - 3}" y="${6 + ph}" font-size="10" fill="#8b96a3" text-anchor="end">0</text>`;
   s += `<text x="${w - 6}" y="${h - 4}" font-size="10" fill="#8b96a3" text-anchor="end">slack above the worst, % of CPD</text></svg>`;
