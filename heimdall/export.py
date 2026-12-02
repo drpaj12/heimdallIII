@@ -290,6 +290,7 @@ METRICS: list[dict[str, Any]] = [
     },
 ]
 
+
 def _wall_metric(name: str, unit: str, planes: list[str], scale: str, what: str) -> dict[str, Any]:
     return {
         "name": name,

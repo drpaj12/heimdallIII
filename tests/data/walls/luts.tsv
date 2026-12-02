@@ -1,0 +1,4 @@
+lut	provenance_name	hdl	s_N	s_C	rho_N	rho_N_lo90	rho_N_hi90	rho_C	class_N	ball	cruciality	wall5_runs	core
+hl2	t/hl2@t.v:3	t.v:3	10	5	0.9545	0.8	0.99	0.4545	hot	0	0.75	3	1
+hl1	t/hl1@t.v:2	t.v:2	0	0	0.0455	0.0	0.17	0.0455	uncertain		-0.2	0	0
+ghost	t/ghost		0	0	0.0455	0	0.17	0.0455	cold			0	0

@@ -128,7 +128,7 @@ def _is_lut(lut: Plane, i: int) -> bool:
 
 
 def _ranked_words(data: WallsData) -> list[dict[str, Any]]:
-    rows = []
+    rows: list[dict[str, Any]] = []
     for r in data.words:
         e5 = _int(r.get("endpoints_5pct"))
         s = data.seed_words.get(r["word"])
@@ -211,8 +211,12 @@ def analyse_paths(
     trunk = None
     if through:
         tid = min(through, key=lambda i: (-through[i], i))
-        trunk = {"id": tid, "paths": through[tid], "of": n_lut_paths,
-                 "share": through[tid] / n_lut_paths}
+        trunk = {
+            "id": tid,
+            "paths": through[tid],
+            "of": n_lut_paths,
+            "share": through[tid] / n_lut_paths,
+        }
     return {
         "least_slack": least,
         "heights": height,
@@ -273,15 +277,19 @@ def apply(
     missing = 0
     by_atom = {v: k for k, v in local.items()}
     for atom, row in data.luts.items():
-        oid = by_atom.get(atom)
-        if oid is None:
+        found = by_atom.get(atom)
+        if found is None:
             missing += 1
             continue
-        for name, col in (("ball_id", "ball"), ("rho_n", "rho_N"), ("rho_c", "rho_C"),
-                          ("cruciality", "cruciality")):
+        for name, col in (
+            ("ball_id", "ball"),
+            ("rho_n", "rho_N"),
+            ("rho_c", "rho_C"),
+            ("cruciality", "cruciality"),
+        ):
             v = _num(row.get(col))
             if v is not None:
-                cols[name][oid] = v
+                cols[name][found] = v
     if missing:
         notes.append(f"luts.tsv: {missing} of {len(data.luts)} LUTs are not in the bundle")
     for name, vals in cols.items():
@@ -292,14 +300,21 @@ def apply(
         for name, vals in cols.items():
             if vals:
                 by_name = {local[o]: v for o, v in vals.items()}
-                placed.set_metric(name, {i: by_name[n] for i, n in
-                                         zip(placed.ids, placed.name, strict=True) if n in by_name})
+                placed.set_metric(
+                    name,
+                    {
+                        i: by_name[n]
+                        for i, n in zip(placed.ids, placed.name, strict=True)
+                        if n in by_name
+                    },
+                )
     hdl = planes.get("hdl")
     if hdl is not None:
         for name in HDL_METRICS:
             if cols[name]:
-                hdl.set_metric(name, _hdl_agg(links, hdl, cols[name],
-                                              "min" if name == "ball_id" else "max"))
+                hdl.set_metric(
+                    name, _hdl_agg(links, hdl, cols[name], "min" if name == "ball_id" else "max")
+                )
     for w in words:
         pidx = an.get("per_word", {}).get(w["word"], []) if an else []
         w["paths"] = pidx[:PATH_CAP]
@@ -341,8 +356,13 @@ def _seeds(s: dict[str, Any] | None) -> dict[str, Any] | None:
 def summary(w: dict[str, Any]) -> dict[str, Any]:
     """The few numbers the manifest carries (the viewer reads the rest from walls.json)."""
     wall = w["wall"]
-    return {"file": "walls.json", "class": wall.get("class"), "h5": wall.get("h5"),
-            "label": w["label"], "local_only": True}
+    return {
+        "file": "walls.json",
+        "class": wall.get("class"),
+        "h5": wall.get("h5"),
+        "label": w["label"],
+        "local_only": True,
+    }
 
 
 def dump(w: dict[str, Any]) -> str:

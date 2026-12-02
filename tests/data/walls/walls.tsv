@@ -1,0 +1,3 @@
+word	label	endpoints_2pct	endpoints_5pct	endpoints_10pct	luts_5pct
+out:y	output y	1	1	1	1
+stmt:t.v:3	t.v:3	0	0	1	0

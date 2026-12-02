@@ -42,6 +42,7 @@ class TestExprJs(unittest.TestCase):
                 str(ROOT / "tests" / "js" / "select.test.mjs"),
                 str(ROOT / "tests" / "js" / "urlstate.test.mjs"),
                 str(ROOT / "tests" / "js" / "rainbow.test.mjs"),
+                str(ROOT / "tests" / "js" / "wallsview.test.mjs"),
             ],
             capture_output=True,
             text=True,

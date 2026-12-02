@@ -1,14 +1,15 @@
-"""Benchmark comparison page of the slack walls: one row per design, built from data given at build time.
+"""Benchmark comparison page of the slack walls: one row per design, from data given at build time.
 
 `heimdall walls-page --out FILE.html SPEC...`; a SPEC is `PATH` (scanned) or `GROUP:DESIGN=PATH`.
 A PATH is one of
   - a flow directory of `odin3-flow --walls` (has `walls/walls.json`) or its `walls/` directory;
   - a `walls.json` file of such a run;
-  - a JSON file with a list of per-design rows (the aggregate form of a Mimir export, see `row_of_aggregate`);
+  - a JSON file with a list of per-design rows (a Mimir export aggregate, `row_of_aggregate`);
   - a directory of the above (one level down).
-The page is a single HTML file with the rows inline. It holds study data until the paper: it carries a
-LOCAL ONLY banner and `noindex`, and `write_page` refuses a directory that holds a built public site
-(unless that directory is marked LOCAL-ONLY.txt). The public `heimdall site` build never includes it.
+The page is a single HTML file with the rows inline. It holds study data until the paper: it
+carries a LOCAL ONLY banner and `noindex`, and `write_page` refuses a directory that holds a built
+public site (unless that directory is marked LOCAL-ONLY.txt). The public `heimdall site` build
+never includes it.
 """
 
 from __future__ import annotations
@@ -41,8 +42,8 @@ def row_of_record(rec: dict[str, Any], design: str, group: str, luts: int | None
     them, else the single run."""
     wall = rec["wall"]
     seeds = rec.get("seeds") or {}
-    sw = seeds.get("wall") if isinstance(seeds.get("wall"), dict) else None
-    balls = seeds.get("balls") if isinstance(seeds.get("balls"), dict) else {}
+    sw: dict[str, Any] = seeds["wall"] if isinstance(seeds.get("wall"), dict) else {}
+    balls: dict[str, Any] = seeds["balls"] if isinstance(seeds.get("balls"), dict) else {}
     ties = rec.get("ties", {})
     prov = rec.get("provenance", {})
     if sw:
@@ -145,10 +146,10 @@ def rows_of(path: Path, design: str = "", group: str = "") -> list[dict[str, Any
     if path.is_file():
         data = _read(path)
         if isinstance(data, list):
-            rows = [row_of_aggregate(a) for a in data]
-            for r in rows:
+            agg = [row_of_aggregate(a) for a in data]
+            for r in agg:
                 r["group"] = r["group"] or group
-            return rows
+            return agg
         if isinstance(data, dict) and "wall" in data:
             d = path.parent
             name = design or (d.parent.name if d.name == "walls" else d.name)

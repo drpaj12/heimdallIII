@@ -1,0 +1,232 @@
+"""Slack walls in a bundle: metrics, walls.json, the public-build guard and the comparison page."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+from heimdall import export, site, walls, wallstable
+
+DATA = Path(__file__).resolve().parent / "data"
+FLOW = DATA / "flow"
+WALLS = DATA / "walls"
+
+
+def make_flow(root: Path, with_walls: bool = True, bit_endpoint: bool = True) -> Path:
+    flow = root / "flow"
+    shutil.copytree(FLOW, flow)
+    if with_walls:
+        shutil.copytree(WALLS, flow / "walls")
+    if bit_endpoint:
+        rpt = flow / "vpr" / "run" / "report_timing.setup.rpt"
+        rpt.write_text(rpt.read_text().replace("out:y.outpad[0]", "out:y[0].outpad[0]"))
+    return flow
+
+
+def export_to(flow: Path, out: Path, with_walls: bool = True) -> dict[str, Any]:
+    return export.export_bundle(flow, out, "test:t", [DATA / "src"], with_walls=with_walls)
+
+
+def plane(out: Path, name: str) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads((out / "planes" / f"{name}.json").read_text())
+    return data
+
+
+class TestWords(unittest.TestCase):
+    def test_word_key(self) -> None:
+        where = {"h1": "a.v:7"}
+        self.assertEqual(walls.word_key("out:y[3].outpad[0]", where), "out:y")
+        self.assertEqual(walls.word_key("q[2].D[0]", where), "reg:q")
+        self.assertEqual(walls.word_key("h1.data[0]", where), "stmt:a.v:7")
+        self.assertEqual(walls.word_key("out:h1.outpad[0]", where), "padstmt:a.v:7")
+        self.assertIsNone(walls.word_key("zz.D[0]", where))
+
+    def test_endpoint_atom(self) -> None:
+        self.assertEqual(walls.endpoint_atom("out:y[1].outpad[0]"), ("y[1]", True))
+        self.assertEqual(walls.endpoint_atom("h1.D[0]"), ("h1", False))
+
+
+class TestBundle(unittest.TestCase):
+    def test_metrics_and_file(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            out = Path(d) / "b"
+            man = export_to(flow, out)
+            names = {m["name"] for m in man["metrics"]}
+            self.assertTrue({"wall_member", "wall_word", "trunk", "ball_id", "rho_n"} <= names)
+            self.assertEqual(man["walls"]["file"], "walls.json")
+            self.assertTrue(man["walls"]["local_only"])
+            lut = plane(out, "lut")
+            col = dict(zip(lut["ids"], lut["metrics"]["wall_member"], strict=True))
+            self.assertEqual(col["luts:t/hl2"], 1.0)
+            self.assertEqual(col["luts:t/hl1"], 0.0)
+            ball = dict(zip(lut["ids"], lut["metrics"]["ball_id"], strict=True))
+            self.assertEqual(ball["luts:t/hl2"], 0.0)
+            self.assertIsNone(ball["luts:t/hl1"])
+            word = dict(zip(lut["ids"], lut["metrics"]["wall_word"], strict=True))
+            self.assertEqual(word["luts:t/hl2"], 1.0)
+            tr = dict(zip(lut["ids"], lut["metrics"]["trunk"], strict=True))
+            self.assertEqual(tr["luts:t/hl2"], 1.0)
+            pl = plane(out, "placed")
+            self.assertEqual(
+                dict(zip(pl["ids"], pl["metrics"]["wall_member"], strict=True))["placed:hl2"], 1.0
+            )
+            w = json.loads((out / "walls.json").read_text())
+            self.assertEqual(w["wall"]["h5"], 1)
+            self.assertEqual(w["words"][0]["word"], "out:y")
+            self.assertEqual(w["words"][0]["rank"], 1)
+            self.assertEqual(w["words"][0]["paths"], [0])
+            self.assertIsNone(w["words"][1]["rank"])
+            self.assertEqual(w["trunk"]["id"], "luts:t/hl2")
+            self.assertEqual(w["hist"]["endpoints"], 2)
+            self.assertEqual(w["hist"]["counts"][0], 1)
+            self.assertEqual(w["hist"]["overflow"], 1)
+            self.assertEqual(w["balls_in_bundle"], [0])
+            self.assertTrue(any("1 of 3" in n for n in w["notes"]))
+            self.assertNotIn("word_freq5", json.dumps(w["seeds"]))
+
+    def test_deterministic(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            export_to(flow, Path(d) / "a")
+            export_to(flow, Path(d) / "b")
+            self.assertEqual(
+                (Path(d) / "a" / "walls.json").read_bytes(),
+                (Path(d) / "b" / "walls.json").read_bytes(),
+            )
+
+    def test_height_mismatch_is_noted(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            f = flow / "walls" / "walls.json"
+            rec = json.loads(f.read_text())
+            rec["wall"]["h10"] = 9
+            f.write_text(json.dumps(rec))
+            out = Path(d) / "b"
+            export_to(flow, out)
+            notes = json.loads((out / "walls.json").read_text())["notes"]
+            self.assertTrue(any(n.startswith("h10:") for n in notes))
+
+    def test_no_walls_dir_changes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d), with_walls=False)
+            out = Path(d) / "b"
+            man = export_to(flow, out)
+            self.assertNotIn("walls", man)
+            self.assertFalse((out / "walls.json").exists())
+            self.assertFalse({"wall_member", "ball_id"} & {m["name"] for m in man["metrics"]})
+
+    def test_opt_out(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            out = Path(d) / "b"
+            man = export_to(flow, out, with_walls=False)
+            self.assertNotIn("walls", man)
+            self.assertFalse((out / "walls.json").exists())
+
+    def test_bad_record(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            (flow / "walls" / "walls.json").write_text("{}")
+            with self.assertRaises(walls.WallsError):
+                walls.load(flow)
+
+
+class TestPublicGuard(unittest.TestCase):
+    def test_public_site_has_no_wall_data(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            out = Path(d) / "site"
+            spec = site.Spec("micro", "t", flow, (DATA / "src",), "x")
+            site.build_site(out, "", [spec], analyse=False)
+            self.assertEqual(list(out.glob("**/walls.json*")), [])
+            self.assertNotIn('"walls"', (out / "micro-t" / "bundle" / "manifest.json").read_text())
+            self.assertFalse((out / site.LOCAL_MARK).exists())
+            site.assert_public(out)
+
+    def test_guard_catches_planted_data(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d), with_walls=False)
+            out = Path(d) / "site"
+            spec = site.Spec("micro", "t", flow, (DATA / "src",), "x")
+            site.build_site(out, "", [spec], analyse=False)
+            (out / "micro-t" / "bundle" / "walls.json.gz.000").write_bytes(b"x")
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+
+    def test_local_build_is_marked(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            out = Path(d) / "site"
+            spec = site.Spec("micro", "t", flow, (DATA / "src",), "x")
+            site.build_site(out, "", [spec], analyse=False, with_walls=True)
+            self.assertTrue((out / site.LOCAL_MARK).is_file())
+            self.assertTrue(list(out.glob("micro-t/bundle/walls.json*")))
+
+
+class TestPage(unittest.TestCase):
+    def test_rows_from_flow_and_records(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            rows = wallstable.collect([f"grp:des={flow}"])
+            self.assertEqual(len(rows), 1)
+            r = rows[0]
+            self.assertEqual((r["design"], r["group"], r["runs"], r["h5"]), ("des", "grp", 3, 1.0))
+            self.assertEqual(r["klass"], "short")
+            again = wallstable.collect([str(flow / "walls" / "walls.json")], "g2")
+            self.assertEqual(again[0]["group"], "g2")
+
+    def test_aggregate_rows_and_page(self) -> None:
+        agg = [
+            {
+                "design": "x",
+                "group": "G",
+                "size_class": "small",
+                "luts": 10,
+                "run": "30 placements",
+                "wall": {"h5": 12.0, "klass": "tall"},
+                "provenance": {"words5": 2.0},
+                "balls": {"break5": 3.0, "count": 2},
+            }
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "rows.json"
+            src.write_text(json.dumps(agg))
+            rows = wallstable.collect([str(src)])
+            self.assertEqual((rows[0]["h5"], rows[0]["break5"], rows[0]["runs"]), (12.0, 3.0, 30))
+            out = Path(d) / "cmp.html"
+            wallstable.write_page(out, rows)
+            text = out.read_text()
+            self.assertIn("LOCAL ONLY", text)
+            self.assertIn('name="robots" content="noindex"', text)
+            self.assertNotIn("@@", text)
+            self.assertNotIn("export const", text)
+            self.assertIn('"design": "x"', text)
+
+    def test_refuses_a_public_site_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "_assets").mkdir()
+            with self.assertRaises(wallstable.TableError):
+                wallstable.write_page(Path(d) / "cmp.html", [])
+            (Path(d) / site.LOCAL_MARK).write_text("local")
+            wallstable.write_page(Path(d) / "cmp.html", [])
+
+    def test_same_design_twice_is_renamed(self) -> None:
+        a = {"design": "x", "group": "G", "wall": {"h5": 1}, "source": "s1"}
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "rows.json"
+            src.write_text(json.dumps([a, a]))
+            rows = wallstable.collect([str(src)])
+            self.assertEqual(len({r["design"] for r in rows}), 2)
+
+    def test_no_data(self) -> None:
+        with tempfile.TemporaryDirectory() as d, self.assertRaises(wallstable.TableError):
+            wallstable.collect([d])
+
+
+if __name__ == "__main__":
+    unittest.main()
