@@ -216,13 +216,54 @@ class TestPage(unittest.TestCase):
             (Path(d) / site.LOCAL_MARK).write_text("local")
             wallstable.write_page(Path(d) / "cmp.html", [])
 
-    def test_same_design_twice_is_renamed(self) -> None:
-        a = {"design": "x", "group": "G", "wall": {"h5": 1}, "source": "s1"}
+    def test_single_run_aliases_and_derived_class(self) -> None:
+        one = {
+            "design": "x", "group": "G", "source": "s", "run": "1",
+            "wall": {"h5": 12, "h10": 20, "d10": 3.5},
+            "provenance": {"W2": 1, "W5": 3, "Wc5": 4, "bitsym5": 0.5},
+            "balls": {"cut2": 1, "cut5": 2, "trunk5": 0.5},
+        }  # fmt: skip
+        r = wallstable.row_of_aggregate(one)
+        self.assertEqual((r["break2"], r["break5"], r["d10_pct"]), (1, 2, 3.5))
+        self.assertEqual((r["words2"], r["words5"], r["cell_words5"]), (1, 3, 4))
+        self.assertEqual((r["bit_symmetric5"], r["bits_per_word5"], r["klass"]), (0.5, 4.0, "tall"))
+        self.assertEqual(r["runs"], 1)
+        for h5, k in ((3, "short"), (4, "medium"), (9, "medium"), (10, "tall")):
+            self.assertEqual(wallstable.class_of(h5), k)
+
+    def test_runs_of_one_design_and_source_are_one_row(self) -> None:
+        def run(n: int, h5: int, src: str = "s1") -> dict[str, Any]:
+            return {"design": "x", "group": "G", "source": src, "run": str(n), "wall": {"h5": h5}}
+
+        runs = [run(1, 2), run(2, 12), run(3, 20), run(1, 2, "s2")]
         with tempfile.TemporaryDirectory() as d:
             src = Path(d) / "rows.json"
-            src.write_text(json.dumps([a, a]))
+            src.write_text(json.dumps(runs))
             rows = wallstable.collect([str(src)])
-            self.assertEqual(len({r["design"] for r in rows}), 2)
+            self.assertEqual(len(rows), 2)
+            by = {r["source"]: r for r in rows}
+            self.assertEqual((by["s1"]["runs"], by["s1"]["h5"], by["s1"]["klass"]), (3, 12, "tall"))
+            self.assertEqual((by["s2"]["runs"], by["s2"]["klass"]), (1, "short"))
+
+    def test_pass1_walls_are_read_when_walls_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d), with_walls=False)
+            shutil.copytree(WALLS, flow / "pass1" / "walls")
+            data = walls.load(flow)
+            assert data is not None
+            self.assertEqual(data.where, "pass1/walls")
+            out = Path(d) / "b"
+            man = export_to(flow, out)
+            self.assertEqual(man["walls"]["dir"], "pass1/walls")
+            w = json.loads((out / "walls.json").read_text())
+            self.assertTrue(any("pass1/walls" in n for n in w["notes"]))
+            rows = wallstable.collect([str(flow)])
+            self.assertEqual(rows[0]["dir"], "pass1/walls")
+            (flow / "walls").mkdir()
+            shutil.copy(WALLS / "walls.json", flow / "walls" / "walls.json")
+            again = walls.load(flow)
+            assert again is not None
+            self.assertEqual(again.where, "walls")
 
     def test_no_data(self) -> None:
         with tempfile.TemporaryDirectory() as d, self.assertRaises(wallstable.TableError):

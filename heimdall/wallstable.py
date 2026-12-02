@@ -91,10 +91,32 @@ def row_of_record(rec: dict[str, Any], design: str, group: str, luts: int | None
     return row
 
 
+TALL, MEDIUM = 10, 4  # class of h5: tall at 10 or more, medium at 4 to 9, short at 3 or fewer
+
+
+def class_of(h5: float | None) -> str | None:
+    """The documented class of a wall height (docs/user/slack-walls.md, Class)."""
+    if h5 is None:
+        return None
+    return "tall" if h5 >= TALL else "medium" if h5 >= MEDIUM else "short"
+
+
+def _first(*vals: Any) -> Any:
+    return next((v for v in vals if v is not None), None)
+
+
 def row_of_aggregate(a: dict[str, Any]) -> dict[str, Any]:
-    """A row from a per-design aggregate (wall, provenance, balls blocks; medians over the runs)."""
+    """A row from a per-design record: an aggregate over runs (wall, provenance, balls) or one
+    single run of the study files. The single-run field names are accepted as aliases, as in the
+    Mimir importer: cut2, cut5 = break2, break5; d10 = d10_pct; W2, W5, Wc5 = words2, words5,
+    cell_words5; bitsym5 = bit_symmetric5. A missing class is derived from h5."""
     w, p, b = a.get("wall", {}), a.get("provenance", {}), a.get("balls", {})
     m = re.search(r"\d+", str(a.get("run", "")))
+    h5 = w.get("h5")
+    words5 = _first(p.get("words5"), p.get("W5"))
+    bits = p.get("bits_per_word5")
+    if bits is None and h5 is not None and words5:
+        bits = h5 / words5
     return {
         "design": a["design"],
         "group": a.get("group", ""),
@@ -102,21 +124,61 @@ def row_of_aggregate(a: dict[str, Any]) -> dict[str, Any]:
         "luts": a.get("luts"),
         "endpoints": a.get("endpoints"),
         "cpd_ns": a.get("cpd_ns"),
-        "runs": int(m.group()) if m else None,
+        "runs": int(m.group()) if m and "placements" in str(a.get("run", "")) else 1,
         "h1": w.get("h1"),
         "h2": w.get("h2"),
-        "h5": w.get("h5"),
+        "h5": h5,
         "h10": w.get("h10"),
-        "klass": w.get("klass") or w.get("class"),
-        "break5": b.get("break5"),
-        "words5": p.get("words5"),
-        "bits_per_word5": p.get("bits_per_word5"),
+        "d10_pct": _first(w.get("d10_pct"), w.get("d10")),
+        "klass": w.get("klass") or w.get("class") or class_of(h5),
+        "break2": _first(b.get("break2"), b.get("cut2")),
+        "break5": _first(b.get("break5"), b.get("cut5")),
+        "words2": _first(p.get("words2"), p.get("W2")),
+        "words5": words5,
+        "cell_words5": _first(p.get("cell_words5"), p.get("Wc5")),
+        "bits_per_word5": bits,
         "max_bits5": p.get("max_bits5"),
+        "bit_symmetric5": _first(p.get("bit_symmetric5"), p.get("bitsym5")),
         "trunk5": b.get("trunk5"),
         "balls": b.get("count"),
         "main_luts": b.get("main_luts"),
         "source": a.get("source", "aggregate"),
     }
+
+
+def _median(vals: list[float]) -> float:
+    v = sorted(vals)
+    n = len(v)
+    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+
+
+NUMERIC = (
+    "luts", "endpoints", "cpd_ns", "h1", "h2", "h5", "h10", "d10_pct", "break2", "break5",
+    "words2", "words5", "cell_words5", "bits_per_word5", "max_bits5", "bit_symmetric5", "trunk5",
+    "balls", "main_luts",
+)  # fmt: skip
+
+
+def merge_runs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per (group, design, source): several runs of a design from one source become one row
+    with the median of each field; `runs` is the number of runs and the class is that of the median
+    h5. A single row is kept as it is."""
+    groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault((r["group"], r["design"], r["source"]), []).append(r)
+    out: list[dict[str, Any]] = []
+    for g in groups.values():
+        if len(g) == 1:
+            out.append(g[0])
+            continue
+        row = dict(g[0])
+        for k in NUMERIC:
+            vals = [float(r[k]) for r in g if r.get(k) is not None]
+            row[k] = _median(vals) if vals else None
+        row["runs"] = sum(int(r.get("runs") or 1) for r in g)
+        row["klass"] = class_of(row["h5"]) or g[0].get("klass")
+        out.append(row)
+    return out
 
 
 def _read(path: Path) -> Any:
@@ -127,15 +189,18 @@ def _read(path: Path) -> Any:
 
 
 def _flow_luts(walls_dir: Path) -> int | None:
-    s = walls_dir.parent / "summary.json"
-    if not s.is_file():
-        return None
-    v = _read(s).get("luts")
-    return int(v) if isinstance(v, int | float) else None
+    for up in (walls_dir.parent, walls_dir.parent.parent):  # pass1/walls: the flow is two up
+        s = up / "summary.json"
+        if s.is_file():
+            v = _read(s).get("luts")
+            return int(v) if isinstance(v, int | float) else None
+    return None
 
 
 def _walls_dir(path: Path) -> Path | None:
-    for d in (path / "walls", path):
+    """`walls/` of a flow, else `pass1/walls/` (a two-pass run keeps its seeds there), else the
+    directory itself when it holds walls.json."""
+    for d in (path / "walls", path / "pass1" / "walls", path):
         if (d / "walls.json").is_file():
             return d
     return None
@@ -159,10 +224,14 @@ def rows_of(path: Path, design: str = "", group: str = "") -> list[dict[str, Any
         raise TableError(f"{path}: no such file or directory")
     wd = _walls_dir(path)
     if wd is not None:
-        name = design or (wd.parent.name if wd.name == "walls" else wd.name)
+        flow = wd.parent.parent if wd.parent.name == "pass1" else wd.parent
+        name = design or (flow.name if wd.name == "walls" else wd.name)
         if name in ("flow", "run") and wd.name == "walls":
-            name = wd.parent.parent.name
-        return [row_of_record(_read(wd / "walls.json"), name, group, _flow_luts(wd))]
+            name = flow.parent.name
+        row = row_of_record(_read(wd / "walls.json"), name, group, _flow_luts(wd))
+        if wd.parent.name == "pass1":
+            row["dir"] = "pass1/walls"  # a two-pass run: the seeds of pass 1
+        return [row]
     rows: list[dict[str, Any]] = []
     for sub in sorted(p for p in path.iterdir() if p.is_dir()):
         sd = _walls_dir(sub)
@@ -188,13 +257,8 @@ def collect(specs: list[str], default_group: str = "") -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for s in specs:
         rows.extend(parse_spec(s, default_group))
-    seen: dict[tuple[str, str], int] = {}
-    for r in rows:  # the same design from several sources or runs: keep every row, name it apart
-        k = (r["group"], r["design"])
-        seen[k] = seen.get(k, 0) + 1
-        if seen[k] > 1:
-            r["design"] = f"{r['design']} ({r['source']} {seen[k]})"
-    rows.sort(key=lambda r: (r["group"], r["luts"] or 0, r["design"]))
+    rows = merge_runs(rows)
+    rows.sort(key=lambda r: (r["group"], r["luts"] or 0, r["design"], r["source"]))
     return rows
 
 

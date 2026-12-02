@@ -42,14 +42,15 @@
 <script>
 const ROWS = /*@@ROWS@@*/[];
 const state = { groups: new Set(groupsOf(ROWS)), sizes: new Set(), sort: "h5", desc: true };
-const COLS = [["design", "design"], ["group", "group"], ["luts", "LUTs"], ["h5", "h5"], ["h10", "h10"], ["break5", "break5"], ["words5", "words"], ["bits_per_word5", "bits/word"], ["max_bits5", "max bits"], ["trunk5", "trunk"], ["balls", "balls"], ["klass", "class"], ["runs", "runs"]];
+const COLS = [["design", "design"], ["source", "source"], ["group", "group"], ["luts", "LUTs"], ["h5", "h5"], ["h10", "h10"], ["break5", "break5"], ["words5", "words"], ["bits_per_word5", "bits/word"], ["max_bits5", "max bits"], ["trunk5", "trunk"], ["balls", "balls"], ["klass", "class"], ["runs", "runs"]];
 function draw() {
   const rows = filterRows(ROWS, state.groups, state.sizes);
-  document.getElementById("p1").innerHTML = scatterSvg(rows, "h5", "break5", { log: true, xlabel: "wall height h5 (endpoints)", ylabel: "break size (LUTs)" });
+  document.getElementById("p1").innerHTML = scatterSvg(rows, "h5", "break5", { log: true, xlabel: "wall height h5 (endpoints, log)", ylabel: "break size (LUTs, log)" });
   document.getElementById("p2").innerHTML = scatterSvg(rows, "words5", "bits_per_word5", { xlabel: "HDL words in the 5 % wall", ylabel: "bits per word" });
-  const c = classCounts(rows);
-  document.getElementById("classes").innerHTML = CLASSES.map((k) => `<div class="k-${k}">${k}: <b>${c[k]}</b></div>`).join("");
-  document.getElementById("nrows").textContent = `${rows.length} of ${ROWS.length} designs; tall is h5 of 10 or more, medium 4 to 9, short 3 or fewer`;
+  const bs = classCountsBySource(rows);
+  document.getElementById("classes").innerHTML = "<table>" + "<tr><td></td>" + CLASSES.map((k) => `<td class="k-${k}">${k}</td>`).join("") + "</tr>" +
+    Object.entries(bs).map(([src, c]) => `<tr><td>${escW(src)} (${c.n})</td>` + CLASSES.map((k) => `<td class="k-${k}"><b>${c[k]}</b></td>`).join("") + "</tr>").join("") + "</table>";
+  document.getElementById("nrows").textContent = `${rows.length} rows (one per design and source) of ${ROWS.length}, ${designCount(rows)} designs. A row with several runs shows medians. Class from h5: tall 10 or more, medium 4 to 9, short 3 or fewer. Counts are per source; a design in two sources is counted in each.`;
   const s = state.sort, sorted = [...rows].sort((a, b) => ((a[s] ?? -1) < (b[s] ?? -1) ? 1 : -1) * (state.desc ? 1 : -1));
   document.getElementById("tab").innerHTML = "<tr>" + COLS.map(([k, t]) => `<th data-k="${k}">${t}${state.sort === k ? (state.desc ? " v" : " ^") : ""}</th>`).join("") + "</tr>" +
     sorted.map((r) => "<tr>" + COLS.map(([k]) => k === "klass" ? `<td class="k-${escW(r.klass ?? "")}">${escW(r.klass ?? "n/a")}</td>` : `<td>${escW(typeof r[k] === "number" ? fmtW(r[k], 2) : (r[k] ?? "n/a"))}</td>`).join("") + "</tr>").join("");

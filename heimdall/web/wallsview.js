@@ -75,29 +75,44 @@ export function classCounts(rows) {
   for (const r of rows) if (r.klass in c) c[r.klass]++;
   return c;
 }
+// class counts per source: a row is one design from one source, so these count designs per source
+export function classCountsBySource(rows) {
+  const out = {};
+  for (const r of rows) (out[r.source || "(none)"] ??= []).push(r);
+  return Object.fromEntries(Object.entries(out).sort().map(([k, v]) => [k, { n: v.length, ...classCounts(v) }]));
+}
+export const designCount = (rows) => new Set(rows.map((r) => (r.group || "") + "/" + r.design)).size;
 const ok = (v) => v !== null && v !== undefined && !Number.isNaN(v);
 
-// scatter of two row fields; log axes use log10(1 + v); one point per design with its name in the tooltip
+// one axis: linear from 0, or log10 of the positive values with the zeros on a marked floor one half decade
+// below the smallest positive value (no "0" tick unless a zero is drawn); returns px(v), the ticks and hasZero
+export function axisScale(vals, log, p0, p1) {
+  const mx = Math.max(1e-9, ...vals);
+  if (!log) return { px: (v) => p0 + (p1 - p0) * v / mx, ticks: [0, 0.5, 1].map((f) => mx * f), zero: false };
+  const pos = vals.filter((v) => v > 0), zero = vals.some((v) => v <= 0);
+  const lo = Math.log10(pos.length ? Math.min(...pos) : 1) - 0.15, hi = Math.max(Math.log10(pos.length ? Math.max(...pos) : 1) + 0.1, lo + 0.5);
+  const floor = zero ? lo - 0.5 : lo;
+  const px = (v) => p0 + (p1 - p0) * ((v > 0 ? Math.log10(v) : floor) - floor) / (hi - floor);
+  const ticks = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].filter((v) => Math.log10(v) >= lo && Math.log10(v) <= hi);
+  return { px, ticks: zero ? [0, ...ticks] : ticks, zero };
+}
+
+// scatter of two row fields; log axes are log10 and draw a zero on the floor line (the axis label says so);
+// one point per row with its name and source in the tooltip
 export function scatterSvg(rows, xk, yk, opt = {}) {
   const w = opt.w ?? 420, h = opt.h ?? 300, L = 46, B = 34, T = 8, R = 10;
   const pts = rows.map((r, i) => ({ r, i })).filter(({ r }) => ok(r[xk]) && ok(r[yk]));
-  const tf = (v) => (opt.log ? Math.log10(1 + v) : v);
-  const xs = pts.map(({ r }) => tf(r[xk])), ys = pts.map(({ r }) => tf(r[yk]));
-  const x1 = Math.max(1e-9, ...xs), y1 = Math.max(1e-9, ...ys);
-  const X = (v) => L + (w - L - R) * tf(v) / x1, Y = (v) => h - B - (h - B - T) * tf(v) / y1;
+  const ax = axisScale(pts.map(({ r }) => r[xk]), opt.log, L, w - R), ay = axisScale(pts.map(({ r }) => r[yk]), opt.log, h - B, T);
   let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${escW(opt.title ?? yk + " against " + xk)}">`;
   s += `<line x1="${L}" x2="${w - R}" y1="${h - B}" y2="${h - B}" stroke="#6d7f99"/><line x1="${L}" x2="${L}" y1="${T}" y2="${h - B}" stroke="#6d7f99"/>`;
-  const tick = (v, ax) => ax === "x"
-    ? `<text x="${X(v).toFixed(1)}" y="${h - B + 13}" font-size="10" fill="#8b96a3" text-anchor="middle">${fmtW(v, 0)}</text>`
-    : `<text x="${L - 4}" y="${(Y(v) + 3).toFixed(1)}" font-size="10" fill="#8b96a3" text-anchor="end">${fmtW(v, 0)}</text>`;
-  const top = (m) => (opt.log ? Math.pow(10, m) - 1 : m);
-  const ticks = (m) => (opt.log ? [0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].filter((v) => v <= m * 1.001) : [0, 0.5, 1].map((f) => m * f));
-  for (const v of ticks(top(x1))) s += tick(v, "x");
-  for (const v of ticks(top(y1))) s += tick(v, "y");
-  s += `<text x="${(L + w - R) / 2}" y="${h - 4}" font-size="11" fill="#d8dee6" text-anchor="middle">${escW(opt.xlabel ?? xk)}</text>`;
-  s += `<text transform="translate(11 ${(T + h - B) / 2}) rotate(-90)" font-size="11" fill="#d8dee6" text-anchor="middle">${escW(opt.ylabel ?? yk)}</text>`;
+  const lab = (v) => (Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)) : v.toFixed(1));
+  for (const v of ax.ticks) s += `<text x="${ax.px(v).toFixed(1)}" y="${h - B + 13}" font-size="10" fill="#8b96a3" text-anchor="middle">${lab(v)}</text>`;
+  for (const v of ay.ticks) s += `<text x="${L - 4}" y="${(ay.px(v) + 3).toFixed(1)}" font-size="10" fill="#8b96a3" text-anchor="end">${lab(v)}</text>`;
+  const zl = (z) => (z && opt.log ? " (log; 0 on the axis line)" : "");
+  s += `<text x="${(L + w - R) / 2}" y="${h - 4}" font-size="11" fill="#d8dee6" text-anchor="middle">${escW((opt.xlabel ?? xk) + zl(ax.zero))}</text>`;
+  s += `<text transform="translate(11 ${(T + h - B) / 2}) rotate(-90)" font-size="11" fill="#d8dee6" text-anchor="middle">${escW((opt.ylabel ?? yk) + zl(ay.zero))}</text>`;
   for (const { r, i } of pts) {
-    s += `<circle data-i="${i}" cx="${X(r[xk]).toFixed(1)}" cy="${Y(r[yk]).toFixed(1)}" r="5" fill="${CLASS_COL[r.klass] ?? "#8b96a3"}" fill-opacity="0.8" stroke="#14171c"><title>${escW(r.design)} (${escW(r.group || "")}): ${escW(xk)} ${fmtW(r[xk])}, ${escW(yk)} ${fmtW(r[yk])}, class ${escW(r.klass ?? "n/a")}</title></circle>`;
+    s += `<circle data-i="${i}" cx="${ax.px(r[xk]).toFixed(1)}" cy="${ay.px(r[yk]).toFixed(1)}" r="5" fill="${CLASS_COL[r.klass] ?? "#8b96a3"}" fill-opacity="0.8" stroke="#14171c"><title>${escW(r.design)} (${escW(r.group || "")}, ${escW(r.source || "")}): ${escW(xk)} ${fmtW(r[xk])}, ${escW(yk)} ${fmtW(r[yk])}, class ${escW(r.klass ?? "n/a")}</title></circle>`;
   }
   return s + "</svg>";
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { histSvg, headroom, classText, wordRows, ballHue, filterRows, classCounts, groupsOf, scatterSvg } from "../../heimdall/web/wallsview.js";
+import { histSvg, headroom, classText, wordRows, ballHue, filterRows, classCounts, classCountsBySource, designCount, axisScale, groupsOf, scatterSvg } from "../../heimdall/web/wallsview.js";
 
 const rec = {
   wall: { class: "tall", h5: 18 }, seeds_routed: 1,
@@ -52,4 +52,28 @@ test("comparison filters, class counts and scatter", () => {
   assert.deepEqual(classCounts(rows), { tall: 1, medium: 1, short: 1 });
   const svg = scatterSvg(rows, "h5", "break5", { log: true });
   assert.equal((svg.match(/<circle /g) ?? []).length, 2);
+});
+
+test("class counts are per source and designs are counted once", () => {
+  const rows = [
+    { design: "a", group: "G", source: "s1", klass: "tall" },
+    { design: "a", group: "G", source: "s2", klass: "short" },
+    { design: "b", group: "G", source: "s1", klass: "tall" },
+  ];
+  assert.deepEqual(classCountsBySource(rows), { s1: { n: 2, tall: 2, medium: 0, short: 0 }, s2: { n: 1, tall: 0, medium: 0, short: 1 } });
+  assert.equal(designCount(rows), 2);
+});
+
+test("log axis has no zero tick unless a zero is drawn, and draws it on a floor below the rest", () => {
+  const a = axisScale([1, 10, 100], true, 0, 100);
+  assert.ok(!a.ticks.includes(0));
+  assert.equal(a.zero, false);
+  const b = axisScale([0, 1, 10, 100], true, 0, 100);
+  assert.ok(b.ticks.includes(0));
+  assert.equal(b.zero, true);
+  assert.ok(b.px(0) < b.px(1));
+  assert.equal(b.px(0), 0);
+  const svg = scatterSvg([{ design: "z", h5: 0, break5: 0, klass: "short" }, { design: "y", h5: 10, break5: 2, klass: "tall" }], "h5", "break5", { log: true });
+  assert.equal((svg.match(/<circle /g) ?? []).length, 2);
+  assert.match(svg, /log; 0 on the axis line/);
 });

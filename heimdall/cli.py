@@ -154,6 +154,8 @@ def _export(args: argparse.Namespace) -> int:
     except export.ExportError as e:
         print(f"heimdall export: {e}", file=sys.stderr)
         return 2
+    if man.get("walls", {}).get("dir", "walls") != "walls":
+        print(f"walls: read {man['walls']['dir']} (no walls/ in the flow)")
     counts = ", ".join(f"{p} {n}" for p, n in man["counts"].items())
     print(
         f"wrote {args.out}: planes {counts}; {man['links']} links; {man['unanchored']} unanchored"
@@ -198,7 +200,10 @@ def _walls_page(args: argparse.Namespace) -> int:
     except wallstable.TableError as e:
         print(f"heimdall walls-page: {e}", file=sys.stderr)
         return 2
-    print(f"wrote {args.out}: {len(rows)} designs (LOCAL ONLY: study data)")
+    for r in rows:
+        if r.get("dir"):
+            print(f"{r['design']}: read {r['dir']} (no walls/ in the flow)")
+    print(f"wrote {args.out}: {len(rows)} rows (LOCAL ONLY: study data)")
     return 0
 
 

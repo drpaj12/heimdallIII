@@ -49,11 +49,15 @@ class WallsData:
     words: list[dict[str, str]]  # walls.tsv rows
     seed_words: dict[str, dict[str, str]]  # words-seeds.tsv rows by word
     luts: dict[str, dict[str, str]]  # luts.tsv rows by atom name
+    where: str = "walls"  # which directory of the flow was read: `walls` or `pass1/walls`
 
 
 def find(flow: Path) -> Path | None:
-    d = flow / "walls"
-    return d if (d / "walls.json").is_file() else None
+    """`walls/` of the flow, else `pass1/walls/` (two-pass: the seeds of pass 1)."""
+    for d in (flow / "walls", flow / "pass1" / "walls"):
+        if (d / "walls.json").is_file():
+            return d
+    return None
 
 
 def _tsv(path: Path) -> list[dict[str, str]]:
@@ -79,6 +83,7 @@ def load(flow: Path) -> WallsData | None:
         _tsv(d / "walls.tsv"),
         {r["word"]: r for r in _tsv(d / "words-seeds.tsv")},
         {r["lut"]: r for r in _tsv(d / "luts.tsv")},
+        "pass1/walls" if d.parent.name == "pass1" else "walls",
     )
 
 
@@ -257,6 +262,11 @@ def apply(
     cpd = float(rec["wall"].get("cpd_ns") or 0.0)
     an = analyse_paths(paths, cpd, lut, words)
     notes: list[str] = []
+    if data.where != "walls":
+        notes.append(
+            f"read from {data.where}: no walls/ in the flow (two-pass run); these are the seeds "
+            "of pass 1, so objects of pass 2 may not match"
+        )
     cols: dict[str, dict[str, float]] = {n: {} for n in METRIC_NAMES}
     local = {oid: oid.split("/", 1)[-1] for oid in lut.ids}
     if an:
@@ -339,6 +349,7 @@ def apply(
         "trunk": an.get("trunk"),
         "balls_in_bundle": sorted({int(v) for v in cols["ball_id"].values()}),
         "has_luts": bool(data.luts),
+        "dir": data.where,
         "notes": notes,
     }
 
@@ -361,6 +372,7 @@ def summary(w: dict[str, Any]) -> dict[str, Any]:
         "class": wall.get("class"),
         "h5": wall.get("h5"),
         "label": w["label"],
+        "dir": w.get("dir", "walls"),
         "local_only": True,
     }
 
