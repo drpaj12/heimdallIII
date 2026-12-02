@@ -12,7 +12,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from heimdall import anchors, anchorset, blif, cells, circuitviz, graphs, nets, targets, vprfiles
+from heimdall import (
+    anchors,
+    anchorset,
+    blif,
+    cells,
+    circuitviz,
+    graphs,
+    nets,
+    targets,
+    vprfiles,
+    walls,
+)
 
 BUNDLE_VERSION = 1
 CONF_RANK = {"exact": 4, "high": 3, "medium": 2, "low": 1, "ambiguous": 0}
@@ -277,6 +288,74 @@ METRICS: list[dict[str, Any]] = [
         "measurer": "VPR placement",
         "source": "vpr .place",
     },
+]
+
+def _wall_metric(name: str, unit: str, planes: list[str], scale: str, what: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "unit": unit,
+        "planes": planes,
+        "scale": scale,
+        "measurer": what,
+        "source": "odin3-flow --walls (walls/ files) joined to the VPR setup paths",
+    }
+
+
+WALL_METRICS: list[dict[str, Any]] = [
+    _wall_metric(
+        "wall_member",
+        "1 = on a 5 % wall path",
+        ["lut", "placed"],
+        "seq",
+        "heimdall.walls: the object is on a setup path to an endpoint whose slack is within 5 % "
+        "of the critical path delay of the worst one (one run); 0 = not",
+    ),
+    _wall_metric(
+        "wall_word",
+        "wall word rank (1 = most endpoints)",
+        ["lut", "placed"],
+        "seq",
+        "heimdall.walls: the wall word (HDL statement or register) most of the 5 % wall paths "
+        "through the object end in; ranked by endpoints in the wall",
+    ),
+    _wall_metric(
+        "trunk",
+        "1 = top trunk LUT",
+        ["lut", "placed"],
+        "seq",
+        "heimdall.walls: the LUT that most 5 % wall paths run through",
+    ),
+    _wall_metric(
+        "ball_id",
+        "critical ball number",
+        ["hdl", "lut", "placed"],
+        "seq",
+        "odin3 walls: connected component of LUTs with rho_N >= 0.20 over the seeds; empty "
+        "outside a ball (an HDL construct: the lowest ball of its LUTs)",
+    ),
+    _wall_metric(
+        "rho_n",
+        "criticality index",
+        ["hdl", "lut", "placed"],
+        "seq",
+        "odin3 walls: (0.5 + s_N) / (1 + N), s_N = runs in which the LUT is near-critical "
+        "(criticality 0.80 or more); an HDL construct: the largest of its LUTs",
+    ),
+    _wall_metric(
+        "rho_c",
+        "criticality index (worst path)",
+        ["hdl", "lut", "placed"],
+        "seq",
+        "odin3 walls: (0.5 + s_C) / (1 + N), s_C = runs in which the LUT is on the worst path",
+    ),
+    _wall_metric(
+        "cruciality",
+        "correlation with CPD",
+        ["hdl", "lut", "placed"],
+        "div",
+        "odin3 walls: Pearson correlation over the seeds of the delay of the longest path "
+        "through the LUT with CPD; defined for 10 or more runs",
+    ),
 ]
 
 
@@ -1046,6 +1125,7 @@ def export_bundle(
     src_dirs: list[Path],
     clusters_k: int | None = None,
     odin3: Path | None = None,
+    with_walls: bool = True,
 ) -> dict[str, Any]:
     """Write the bundle directory `out` and return its manifest. `odin3` replaces the program of
     the flow's own Odin III command line in the extra dump run (for a build with `write_graph`)."""
@@ -1053,6 +1133,8 @@ def export_bundle(
     meta, planes, links, edges, parent, bottom, fallback = build_planes(
         ff, flow, [*src_dirs, flow.parent], odin3
     )
+    wdata = walls.load(flow) if with_walls else None
+    wjson = walls.apply(planes, links, meta["paths"], wdata) if wdata else None
     order = [p for p in PLANE_ORDER if p in planes and planes[p].ids]
     base = [p for p in order if p not in graphs.PLANES]
     base_ids = {i for p in base for i in planes[p].ids}
@@ -1079,6 +1161,8 @@ def export_bundle(
     write_json(out / "links.json", compact_links(order, planes, links))
     write_json(out / "edges" / "lut.json", [list(e) for e in edges])
     write_json(out / "clusters.json", clusters)
+    if wjson:
+        write_json(out / "walls.json", wjson)
     if meta["paths"]:
         write_json(
             out / "paths.json",
@@ -1096,7 +1180,7 @@ def export_bundle(
         hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
     metrics = [
         m
-        for m in METRICS
+        for m in [*METRICS, *WALL_METRICS]
         if any(
             planes[p].metrics.get(m["name"])
             and any(v is not None for v in planes[p].metrics[m["name"]])
@@ -1128,6 +1212,7 @@ def export_bundle(
         "buses": bus_table(planes, meta["signals"]),
         "notes": meta["notes"],
         **({"link_cap": meta["index"]["link_cap"]} if "link_cap" in meta["index"] else {}),
+        **({"walls": walls.summary(wjson)} if wjson else {}),
         "select_cells": meta["selects"],
         "grid": list(grid),
         "graphs": {
