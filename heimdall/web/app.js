@@ -11,7 +11,7 @@ import { GRAPHS, KEYS as GKEYS, isGraph, khopEdges, nodeEdges, edgeClass, propag
 import { parseQuery } from "./urlstate.js";
 import * as av from "./analyticsview.js";
 import * as sc from "./selcompare.js";
-import { histSvg, headroom, classText, wordRows, ballHue, ballCss, escW, fmtW } from "./wallsview.js";
+import { histSvg, headroom, classText, wordRows, wordSourceText, trunkRows, trunkText, ballHue, ballCss, escW, fmtW } from "./wallsview.js";
 import { rainbow, groupColour, lineOwners, groupOwners, newGroups, addGroup, addToCurrent, clearGroups, lineMap, barGradient, bitStripes, pieSlices } from "./rainbow.js";
 import { parseSpan, innermost, hdlCovering, reachDown, cone as coneOf, chainFor, tiers as tiersOf, mixOf, meanMix, mixRGB, mixText, busHue, bitLight } from "./select.js";
 
@@ -1604,8 +1604,13 @@ function buildWallsUi() {
     `<div class="sub">Endpoint slack: wall height h(1) ${W.wall.h1}, h(2) ${W.wall.h2}, h(5) ${W.wall.h5}, h(10) ${W.wall.h10}; shape d10 ${fmtW(W.wall.d10_pct, 2)} %.</div>`,
     histSvg(W.hist, W.bands), ...headroom(W).map((t) => `<div>${escW(t)}</div>`),
     `<div class="sub">Break size ${ties.break2 ?? "n/a"} (2 %), ${ties.break5 ?? "n/a"} (5 %); break ratio ${fmtW(ties.break_ratio5, 2)}.</div>`];
-  if (tr) bits.push(`<div>Trunk: <a href="#" id="walltrunk">${escW(S.planes.lut.name[S.byId.get(tr.id)?.i] ?? tr.id)}</a> is on ${tr.paths} of ${tr.of} wall paths with a LUT (${fmtW(100 * tr.share, 0)} %).</div>`);
-  bits.push('<h2>Wall words</h2>', wrows.length ? '<table id="wallwords"><tr><td>#</td><td>HDL</td><td>2%</td><td>5%</td><td>10%</td><td>runs</td></tr>' +
+  if (tr) {
+    const lname = S.planes.lut.name[S.byId.get(tr.id)?.i] ?? tr.id;
+    bits.push(`<div>Trunk: <a href="#" id="walltrunk">${escW(tr.name || lname)}</a>${escW(trunkText(W, lname).slice((tr.name || lname).length))} <span class="sub">(${W.trunk_source === "trunk.tsv" ? "exact: trunk.tsv of this run" : "from the bundle's setup paths" + (W.trunk_file ? "; trunk.tsv of this run has no LUT on the wall paths" : "; this run has no trunk.tsv")})</span></div>`);
+    const tl = trunkRows(W);
+    if (tl.length > 1) bits.push('<table id="walltrunks"><tr><td>#</td><td>HDL</td><td>%</td><td>fan-out</td><td>min cut</td></tr>' + tl.map((t) => `<tr data-id="${escW(t.id ?? "")}" style="cursor:pointer"><td>${t.rank}</td><td>${escW(t.name)}${t.file_line ? " (" + escW(t.file_line) + ")" : ""}</td><td>${fmtW(100 * t.share, 0)} %</td><td>${t.fanout}</td><td>${t.cut ? "yes" : ""}</td></tr>`).join("") + "</table>");
+  }
+  bits.push('<h2>Wall words</h2>', `<div class="sub">${escW(wordSourceText(W))}</div>`, wrows.length ? '<table id="wallwords"><tr><td>#</td><td>HDL</td><td>2%</td><td>5%</td><td>10%</td><td>runs</td></tr>' +
     wrows.map((r) => `<tr data-rank="${r.rank}" style="cursor:pointer" title="${r.paths} wall paths; click to draw them and light up their HDL lines"><td>${r.rank}</td><td>${escW(r.label)}</td><td>${r.e2}</td><td>${r.e5}</td><td>${r.e10}</td><td>${r.share === null || r.share === undefined ? "" : fmtW(100 * r.share, 0) + " %"}</td></tr>`).join("") + "</table>"
     : '<div class="sub">no endpoint inside the 5 % wall</div>');
   for (const n of W.notes ?? []) bits.push(`<div class="sub">${escW(n)}</div>`);
@@ -1615,6 +1620,7 @@ function buildWallsUi() {
     showWord(rank);
     if (w?.file && S.texts[w.file] && S.srcFile !== w.file) showFile(w.file);
   }));
+  $("wallbody").querySelectorAll("#walltrunks tr[data-id]").forEach((r) => r.addEventListener("click", () => { if (r.dataset.id && S.byId.has(r.dataset.id)) select(r.dataset.id); }));
   $("walltrunk")?.addEventListener("click", (e) => { e.preventDefault(); if (S.byId.has(W.trunk.id)) select(W.trunk.id); });
 }
 

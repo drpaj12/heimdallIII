@@ -2,7 +2,7 @@
 
 A site is a plain directory of static files built from several bundles. This page covers the whole path: flow runs,
 specs, `heimdall site`, extending and refreshing a site, checks, and packaging a release. Commands were checked
-against Heimdall III v0.9.3.
+against Heimdall III v0.10.0.
 
 Needs: Heimdall installed (README), Odin III 1.5.0 or later with the `odin3-flow` tools, and VPR for the FPGA pages.
 Where to get Odin III, VTR and the other outside tools, with versions: the hub page
@@ -14,6 +14,13 @@ were made with Odin III 1.5.1 to 1.6.0 and the VTR 9 k6 architecture; a page rec
 For each design (HDL files `DIR/design.v`):
 
     odin3-flow DIR/design.v --prov --keep-results --out RUNS/design
+    odin3-prov-post RUNS/design
+    odin3-prov-steps RUNS/design
+
+To give a page its own slack-wall panel (public, see step 3), add `--walls` (and no other wall option is needed; one
+run is enough) to the `odin3-flow` command, from an Odin III that writes `walls/endpoints.tsv` and `walls/trunk.tsv`:
+
+    odin3-flow DIR/design.v --prov --keep-results --walls --out RUNS/design
     odin3-prov-post RUNS/design
     odin3-prov-steps RUNS/design
 
@@ -39,6 +46,20 @@ pass `@FILE`; the same specs can be given on the command line. Example `specs.tx
 `SITE` then holds `index.html`, `help.html`, `guide.html`, `_assets/` (the viewer, shared) and one directory per page
 with `index.html`, `help.html` and `bundle/`. A bundle is cut into gzip parts of at most 40 MB, so no file passes
 the 50 MB limit of common static hosts. `--base-url` is the canonical URL of the site root.
+
+Wall panels. To rebuild a site with the slack-wall panel of each page's own flow run, pass `--walls-panels`:
+
+    heimdall site --out SITE --base-url https://example.org/HEIMDALL/ --walls-panels @specs.txt
+
+Each page whose flow has `walls/` gets the panel (the first run only: no seeds, no ball metrics), written
+`single run`; pages whose flow has no `walls/` get none. The comparison page (`heimdall walls-page`), the `LOCAL-ONLY.txt` marker
+and wall data from another source (an export of the Mimir data, an aggregate `walls.json`) are never allowed in a public site:
+`heimdall site` ends with an error if any is found. The guard checks the shape of each panel (one run, no seeds, no balls), not
+where it came from: point `--walls-panels` only at the flow that made the page. A design whose flow has no `walls/` is
+named on one line of output and gets no panel. `--walls-panels` also works together with `--extend` (the old pages keep
+the panels they have; only the new specs are exported) and cannot be combined with `--with-walls` (the local build). To add
+panels to pages that exist already, rebuild those pages with their flows (`--extend` needs new directory names; rebuild the
+whole site if the pages are to keep their names). `heimdall refresh` keeps panels and checks them.
 
 Add graph analytics to every page (needs the Odin III Python binding; see the README, `HEIMDALL_ODIN3_ROOT`), and the
 switching-activity overlay where you have activity data (one sub-directory per design):

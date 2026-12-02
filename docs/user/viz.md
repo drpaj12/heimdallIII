@@ -28,6 +28,8 @@ The version is `heimdall.__version__` (one place; the help page, the guide and t
 | v0.9.1 | switching activity on every page that has data; a-z80-modified page | 2026-11-08 |
 | v0.9.2 | pages in complexity order; touch zoom on a phone | 2026-11-09 |
 | v0.9.3 | three pages rebuilt from one flow run each; output pads take their net's value | 2026-11-09 |
+| v0.9.4 | versioned asset directory (cache busting), stale-files banner | 2026-11-13 |
+| v0.10.0 | slack wall panel; exact wall words and trunk from one run (`endpoints.tsv`, `trunk.tsv`); `trunk_rank`; public per-page wall panels (`heimdall site --walls-panels`) | 2026-12-02 |
 
 What each release changed for a reader is in the viewer's help page ("What's new") and in `help.html` of a built site.
 Odin III needed: 1.5.0 or later for the graphlet instance view and the analytics step (the Python binding), the version
@@ -529,16 +531,38 @@ critical balls). `heimdall export` carries the `walls/` directory of a flow into
   paths in `paths.json`, the trunk, notes) and the manifest key `walls`. New metrics: `wall_member`, `wall_word`, `trunk`
   (lut, placed), `ball_id`, `rho_n`, `rho_c`, `cruciality` (lut, placed, and the largest or lowest value over the linked LUTs on hdl).
   They work in colour, size, expressions and joins like any metric. `wall_member`, `wall_word` and `trunk` are derived here from the
-  setup paths (5 % wall, one run); the others are read from `luts.tsv`. If the heights counted from `paths.json` differ from those in
+  setup paths (5 % wall, one run) unless the run has `endpoints.tsv` and `trunk.tsv` (below); the others are read from `luts.tsv`. If the heights counted from `paths.json` differ from those in
   `walls.json` (a cut report), a note says so in the panel.
+- Exact words and trunk (v0.10): when `walls/` holds `endpoints.tsv` (one row per endpoint within 10 % of CPD, with its `word`) the wall
+  word of every path is read from it, and when it holds `trunk.tsv` (the 20 LUTs on most wall paths for x = 2 and 5) the trunk, the
+  new metric `trunk_rank` (1 to 20), the HDL name, `file:line`, fan-out and the mark "in one minimum cut" are read from it. Both
+  files are of run 1, so a single run is enough. Without them (an older run) the word is matched from the first source span of the
+  endpoint atom and the trunk is the LUT on most of the bundle's paths; `walls.json` says which: `word_source` (`source`, and the number
+  of wall endpoints named each way), `trunk_source` and `trunk_file`. `trunk_luts` holds the lists for x = 2 and 5. An endpoint that
+  `endpoints.tsv` does not hold falls back to the span match. `min cut` marks one fixed minimum cut (the one nearest the path
+  starts), not the only one.
 - Viewer: the right panel section "Slack wall" (class with the single-run caveat, histogram with the 1, 2, 5, 10 % bands, headroom
-  sentences, break size, trunk, wall words); a click on a word draws its wall paths and lights up the HDL lines; colour "critical ball"
+  sentences, break size, the trunk with its HDL name and `file:line`, a table of the top three trunk LUTs, the wall words and a line saying
+  whether they are exact or matched); a click on a word draws its wall paths and lights up the HDL lines; colour "critical ball"
   gives one hue per ball and grey outside every ball. `window.__o3viz.showWord(rank)` does the click.
 - Comparison page: `heimdall walls-page --out FILE.html [--group G] SPEC...`, a SPEC being a flow directory, a `walls.json`, a JSON list
   of per-design rows, a directory of those, or `GROUP:DESIGN=PATH`. One page, rows inline: wall height h5 against break size, words
   against bits per word, class counts, a sortable table, filters by group and size. Several seeds give medians.
-- Public build: study data stays local until the paper. `heimdall site` does not export `walls/` (`site.build_site(..., with_walls=False)`),
-  `site.assert_public` fails the build if a `walls.json` or a manifest `walls` key is found, and the comparison page carries a LOCAL ONLY
-  banner and `noindex` and is not written into a directory that holds a built site. `heimdall site --with-walls` is the local-only build:
-  it writes `LOCAL-ONLY.txt` into the site and must not be deployed.
+- Public build: the default `heimdall site` does not export `walls/`. Two options exist (not together):
+  - `--walls-panels` (public): each page gets the slack-wall panel of its OWN flow run: only `walls/` of that flow (never `pass1/walls`),
+    only run 1 (no seeds block, no `words-seeds.tsv`, no `luts.tsv`, so no ball metrics), labelled `single run`. A flow without `walls/`
+    gives a page without a panel. The manifest key `walls` then says `own_run: true`, `local_only: false` and carries the SHA-256 of the
+    bundle's `walls.json`. It is off by default, so a build that does not ask for panels is unchanged.
+  - `--with-walls` (local only): all wall data of each flow, including the seeds; it writes `LOCAL-ONLY.txt` into the site and must
+    not be deployed.
+  `site.assert_public` checks every public build, and `heimdall refresh` runs it too (unless the site is marked local only). It fails
+  on a `LOCAL-ONLY.txt` or a `wallscompare*` file, or any `.html` that carries the comparison page marker (a `meta` tag named
+  `heimdall-walls-compare`, whatever the file is called), anywhere in the site; on a `walls.json`, a wall metric name or a walls data key anywhere,
+  except in the manifest, `walls.json` and `planes/` of a page whose panel is verified (manifest says `own_run`, `local_only` false, dir
+  `walls`, the hash matches the bundle's `walls.json`, and the record has the single-run shape: label `single run`, one run routed, no
+  seeds block, no balls, no per-seed channel widths; the planes must hold no value in `ball_id`, `rho_n`, `rho_c` or `cruciality`).
+  A file from another source such as a Mimir export or an aggregate `walls.json` is refused. The check is of shape and consistency,
+  not of origin: point `--walls-panels` only at the flow of the page itself. The public record is built from an allow-list of run-1
+  keys, so a 10-seed flow gives no per-seed data on a page. Every other file of that bundle is scanned as before. The comparison page (`heimdall walls-page`) carries a
+  LOCAL ONLY banner and `noindex` and is not written into a directory that holds a built site.
 - Terms and citations: `help.html`, section "Slack walls and critical balls".

@@ -1,0 +1,2 @@
+endpoint	pad	rel_slack_pct	slack_ns	word	label	prov_name	file_line	in1	in2	in5	in10	worst_path
+y[0]	1	0.0000	-0.5000	stmt:t.v:3	t.v:3	t/$n1@t.v:3	t.v:3	1	1	1	1	0

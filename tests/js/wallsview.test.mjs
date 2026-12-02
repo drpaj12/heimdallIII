@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { histSvg, headroom, classText, wordRows, ballHue, filterRows, classCounts, classCountsBySource, designCount, axisScale, groupsOf, scatterSvg } from "../../heimdall/web/wallsview.js";
+import { histSvg, headroom, classText, wordRows, wordSourceText, trunkRows, trunkText, ballHue, filterRows, classCounts, classCountsBySource, designCount, axisScale, groupsOf, scatterSvg } from "../../heimdall/web/wallsview.js";
 
 const rec = {
   wall: { class: "tall", h5: 18 }, seeds_routed: 1,
@@ -83,4 +83,28 @@ test("headroom shows the removal gain in its three cases", () => {
   assert.match(headroom({ headroom: { ...g, removal_gain_pct: null } }).at(-1), /not defined/);
   assert.match(headroom({ headroom: { ...g, removal_gain_pct: 0, removal_gain_note: "a path ties" } }).at(-1), /0 %: a path ties/);
   assert.match(headroom({ headroom: { ...g, removal_gain_pct: 3.456 } }).at(-1), /3\.46 %/);
+});
+
+test("word source text says which rule named the words", () => {
+  assert.match(wordSourceText({ word_source: { source: "endpoints.tsv", exact: 5, matched: 0 } }), /exact, read from endpoints.tsv of this run \(5 wall endpoints\)/);
+  assert.match(wordSourceText({ word_source: { source: "first source span", exact: 0, matched: 4 } }), /matched from the first source span.*no endpoints.tsv/);
+  assert.match(wordSourceText({ word_source: { source: "x", exact: 2, matched: 1 } }), /2 wall endpoints exact.*1 matched/);
+  assert.equal(wordSourceText({}), "");
+});
+
+test("trunk text and rows from trunk.tsv, and the old path-based trunk", () => {
+  const exact = {
+    trunk_source: "trunk.tsv",
+    trunk: { id: "luts:t/a", name: "t/$n1@t.v:3", file_line: "t.v:3", paths: 4, of: 8, share: 0.5, fanout: 2, in_min_cut: true },
+    trunk_luts: { "5": [{ rank: 1, id: "luts:t/a", atom: "a", name: "t/$n1@t.v:3", file_line: "t.v:3", paths: 4, share: 0.5, fanout: 2, in_min_cut: true },
+      { rank: 2, id: null, atom: "b", name: null, file_line: null, paths: 2, share: 0.25, fanout: 1, in_min_cut: false }] },
+  };
+  assert.equal(trunkText(exact, "x"), "t/$n1@t.v:3 (t.v:3) is on 4 of 8 wall paths with a LUT (50 %); fan-out 2; it is in one minimum cut (the cut nearest the path starts; other cuts can exist).");
+  const rows = trunkRows(exact);
+  assert.equal(rows.length, 2);
+  assert.deepEqual([rows[1].name, rows[1].cut, rows[1].file_line], ["b", false, ""]);
+  const old = { trunk_source: "bundle setup paths", trunk: { id: "luts:t/a", paths: 1, of: 2, share: 0.5 } };
+  assert.equal(trunkText(old, "lutname"), "lutname is on 1 of 2 wall paths with a LUT (50 %).");
+  assert.deepEqual(trunkRows(old), []);
+  assert.equal(trunkText({}, "x"), "");
 });

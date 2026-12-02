@@ -8,12 +8,19 @@ What it adds is the join to the plane objects, from the setup paths of the bundl
     wall_member   1 = the object is on a path to an endpoint within 5 % of CPD of the worst one
     wall_word     rank of the wall word most of those paths end in (1 = most endpoints)
     trunk         1 = the LUT that most 5 % wall paths run through (the top trunk LUT)
+    trunk_rank    rank of the LUT among the 20 LUTs on most 5 % wall paths (trunk.tsv; 1 = trunk)
     ball_id       critical ball number of the N-run measurement (empty outside a ball)
     rho_n, rho_c  criticality index over the runs (near-critical, on the worst path)
     cruciality    correlation of the LUT's path delay with CPD over the runs
 
 and the file `walls.json` of the bundle: the record, the endpoint slack histogram, the wall
 words with the setup paths of each, the trunk. Definitions: docs/user/viz.md, help.html.
+
+Exact words and trunk: a flow made by Odin III with `endpoints.tsv` and `trunk.tsv` in `walls/`
+names the wall word of every endpoint within 10 % and the 20 LUTs on most wall paths of the run
+itself, so `wall_word` and `trunk` are read from them. Older runs have neither file: the word is
+then matched from the first source span of the endpoint atom and the trunk is the LUT on most
+bundle paths; the panel says which was used.
 This is study data until the paper: `heimdall site` leaves it out unless asked (site.py).
 """
 
@@ -22,7 +29,7 @@ from __future__ import annotations
 import csv
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,7 +42,16 @@ WALL_X = 5  # the wall the per-object metrics and the word list use, in % of CPD
 HIST_BINS = 30  # histogram of the relative endpoint slack: 1 % bins, the rest in `overflow`
 PATH_CAP = 2000  # setup paths listed per word (the count is kept when the list is cut)
 BIT = re.compile(r"^(.*)\[(\d+)\]$")
-METRIC_NAMES = ("wall_member", "wall_word", "trunk", "ball_id", "rho_n", "rho_c", "cruciality")
+METRIC_NAMES = (
+    "wall_member",
+    "wall_word",
+    "trunk",
+    "trunk_rank",
+    "ball_id",
+    "rho_n",
+    "rho_c",
+    "cruciality",
+)
 HDL_METRICS = ("wall_member", "ball_id", "rho_n", "rho_c", "cruciality")
 
 
@@ -50,6 +66,11 @@ class WallsData:
     seed_words: dict[str, dict[str, str]]  # words-seeds.tsv rows by word
     luts: dict[str, dict[str, str]]  # luts.tsv rows by atom name
     where: str = "walls"  # which directory of the flow was read: `walls` or `pass1/walls`
+    # endpoints.tsv rows by (atom, pad): a register and an output pad can share the atom name
+    endpoints: dict[tuple[str, bool], dict[str, str]] = field(default_factory=dict)
+    trunk_rows: list[dict[str, str]] = field(default_factory=list)  # trunk.tsv rows
+    endpoints_file: bool = False  # endpoints.tsv is present (it may hold no row)
+    trunk_present: bool = False  # trunk.tsv is present (it may hold only the header)
 
 
 def find(flow: Path) -> Path | None:
@@ -67,10 +88,12 @@ def _tsv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(fh, delimiter="\t"))
 
 
-def load(flow: Path) -> WallsData | None:
-    """The wall files of a flow run, or None when it has none."""
+def load(flow: Path, public: bool = False) -> WallsData | None:
+    """The wall files of a flow run, or None when it has none. `public` is for a page of the
+    public site: only `walls/` of the run itself is read (never `pass1/walls`), and only its first
+    run (no seeds block, no words-seeds.tsv, no luts.tsv), so the panel is one run."""
     d = find(flow)
-    if d is None:
+    if d is None or (public and d.parent.name == "pass1"):
         return None
     try:
         rec = json.loads((d / "walls.json").read_text(encoding="utf-8"))
@@ -78,13 +101,44 @@ def load(flow: Path) -> WallsData | None:
         raise WallsError(f"{d / 'walls.json'}: {e}") from e
     if not isinstance(rec, dict) or not isinstance(rec.get("wall"), dict):
         raise WallsError(f"{d / 'walls.json'}: no wall record")
+    if public:
+        rec = _single_run(rec)
     return WallsData(
         rec,
         _tsv(d / "walls.tsv"),
-        {r["word"]: r for r in _tsv(d / "words-seeds.tsv")},
-        {r["lut"]: r for r in _tsv(d / "luts.tsv")},
+        {} if public else {r["word"]: r for r in _tsv(d / "words-seeds.tsv")},
+        {} if public else {r["lut"]: r for r in _tsv(d / "luts.tsv")},
         "pass1/walls" if d.parent.name == "pass1" else "walls",
+        {
+            (r["endpoint"], r.get("pad") == "1"): r
+            for r in _tsv(d / "endpoints.tsv")
+            if r.get("endpoint")
+        },
+        _tsv(d / "trunk.tsv"),
+        (d / "endpoints.tsv").is_file(),
+        (d / "trunk.tsv").is_file(),
     )
+
+
+PUBLIC_KEYS = (
+    "wall",
+    "provenance",
+    "ties",
+    "headroom",
+    "report",
+    "name_map",
+)  # the run-1 keys of walls.json a public page may carry; nothing else is copied
+
+
+def _single_run(rec: dict[str, Any]) -> dict[str, Any]:
+    """The record of run 1 alone, built from an allow-list of keys: no seeds block, no seed
+    bookkeeping and no per-seed channel widths (they would show that a multi-seed study exists)."""
+    out: dict[str, Any] = {k: rec[k] for k in PUBLIC_KEYS if k in rec}
+    cw = rec.get("channel_width")
+    if isinstance(cw, dict) and "mode" in cw:
+        out["channel_width"] = {"mode": cw["mode"]}
+    out.update(label="single run", seeds_requested=1, seeds_routed=1)
+    return out
 
 
 def _num(s: str | None) -> float | None:
@@ -166,10 +220,34 @@ def _ranked_words(data: WallsData) -> list[dict[str, Any]]:
     return rows
 
 
+def _word_of_path(
+    end: str,
+    where: dict[str, str],
+    exact: dict[tuple[str, bool], str] | None,
+    used: dict[str, set[tuple[str, bool]]],
+) -> str | None:
+    """The word of a path's endpoint: the exact one of endpoints.tsv when the run has it for this
+    endpoint, else the first-source-span match. `used` collects the endpoints of each kind."""
+    if exact is not None:
+        ep = endpoint_atom(end)
+        if ep in exact:
+            used["exact"].add(ep)
+            return exact[ep]
+    key = word_key(end, where)
+    used["matched"].add(endpoint_atom(end))
+    return key
+
+
 def analyse_paths(
-    paths: list[dict[str, Any]], cpd: float, lut: Plane, words: list[dict[str, Any]]
+    paths: list[dict[str, Any]],
+    cpd: float,
+    lut: Plane,
+    words: list[dict[str, Any]],
+    exact: dict[tuple[str, bool], str] | None = None,
 ) -> dict[str, Any]:
-    """Relative slack, histogram, wall paths per word and the trunk, from the setup paths."""
+    """Relative slack, histogram, wall paths per word and the trunk, from the setup paths.
+    `exact` maps an (endpoint atom, is output pad) to its word (endpoints.tsv); without it,
+    or for an endpoint it does not hold, the word is matched from the source span of the atom."""
     if not paths or cpd <= 0:
         return {}
     least = min(p["slack"] for p in paths)
@@ -195,10 +273,11 @@ def analyse_paths(
     vote: dict[str, dict[int, int]] = {}
     through: dict[str, int] = {}
     n_lut_paths = 0
+    used: dict[str, set[tuple[str, bool]]] = {"exact": set(), "matched": set()}
     for k, (p, r) in enumerate(zip(paths, rel, strict=True)):
         if r > WALL_X + 1e-9:
             continue
-        key = word_key(p["end"], where)
+        key = _word_of_path(p["end"], where, exact, used)
         rk = rank_of.get(key) if key else None
         if rk:
             per_word.setdefault(key or "", []).append(k)
@@ -231,6 +310,8 @@ def analyse_paths(
         "word_of": {i: min(v, key=lambda r: (-v[r], r)) for i, v in vote.items()},
         "trunk": trunk,
         "wall_paths": sum(1 for r in rel if r <= WALL_X + 1e-9),
+        "n_lut_paths": n_lut_paths,
+        "word_endpoints": {k: len(v) for k, v in used.items()},
     }
 
 
@@ -260,7 +341,8 @@ def apply(
     rec = data.record
     words = _ranked_words(data)
     cpd = float(rec["wall"].get("cpd_ns") or 0.0)
-    an = analyse_paths(paths, cpd, lut, words)
+    exact = {k: r["word"] for k, r in data.endpoints.items() if r.get("word")} or None
+    an = analyse_paths(paths, cpd, lut, words, exact)
     notes: list[str] = []
     if data.where != "walls":
         notes.append(
@@ -287,6 +369,7 @@ def apply(
         notes.append("no setup paths in the bundle: wall_member, wall_word and trunk are empty")
     missing = 0
     by_atom = {v: k for k, v in local.items()}
+    trunk_info = _exact_trunk(data.trunk_rows, by_atom, cols, an, notes)
     for atom, row in data.luts.items():
         found = by_atom.get(atom)
         if found is None:
@@ -348,12 +431,88 @@ def apply(
         "wall_x": WALL_X,
         "bands": list(XS),
         "words": words,
-        "trunk": an.get("trunk"),
+        "trunk": trunk_info["trunk"] if trunk_info else an.get("trunk"),
+        "trunk_source": "trunk.tsv" if trunk_info else "bundle setup paths",
+        "trunk_luts": trunk_info["luts"] if trunk_info else {},
+        "trunk_file": data.trunk_present,
+        "word_source": _word_source(an, exact is not None, data.endpoints_file),
         "balls_in_bundle": sorted({int(v) for v in cols["ball_id"].values()}),
         "has_luts": bool(data.luts),
         "dir": data.where,
         "notes": notes,
     }
+
+
+def _word_source(an: dict[str, Any], has_rows: bool, file_present: bool = False) -> dict[str, Any]:
+    """Which rule named the wall words, and for how many wall endpoints each rule was used.
+    `file` tells whether endpoints.tsv exists at all (it may hold no endpoint of the bundle)."""
+    n = an.get("word_endpoints", {}) if an else {}
+    exact, matched = n.get("exact", 0), n.get("matched", 0)
+    if has_rows and not matched:
+        src = "endpoints.tsv"
+    elif has_rows and exact:
+        src = "endpoints.tsv, first source span for the rest"
+    else:
+        src = "first source span"
+    return {"source": src, "exact": exact, "matched": matched, "file": file_present or has_rows}
+
+
+def _trunk_row(r: dict[str, str], by_atom: dict[str, str]) -> dict[str, Any]:
+    share = _num(r.get("share")) or 0.0
+    paths = _int(r.get("paths_through"))
+    return {
+        "id": by_atom.get(r.get("atom", "")),
+        "atom": r.get("atom", ""),
+        "rank": _int(r.get("rank")),
+        "name": r.get("prov_name") or None,
+        "file_line": r.get("file_line") or None,
+        "paths": paths,
+        "of": round(paths / share) if share > 0 else 0,  # about: share is rounded in the file
+        "share": share,
+        "fanout": _int(r.get("fanout")),
+        "in_min_cut": r.get("in_min_cut") == "1",
+    }
+
+
+def _exact_trunk(
+    rows: list[dict[str, str]],
+    by_atom: dict[str, str],
+    cols: dict[str, dict[str, float]],
+    an: dict[str, Any],
+    notes: list[str],
+) -> dict[str, Any] | None:
+    """The trunk of trunk.tsv (the LUTs on most wall paths of the run, x = 2 and 5): marks the
+    trunk and trunk_rank metrics and returns the trunk record and the lists. None when the run
+    has no trunk.tsv or it holds no LUT at 5 % that is in the bundle."""
+    lists: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        if r.get("x") in ("2", "5"):
+            lists.setdefault(r["x"], []).append(_trunk_row(r, by_atom))
+    for v in lists.values():
+        v.sort(key=lambda t: t["rank"])
+    top = lists.get("5", [])
+    if not top or top[0]["id"] is None:
+        if top:
+            notes.append(
+                f"trunk.tsv: the trunk LUT {top[0]['atom']} is not in the bundle; the trunk is "
+                "taken from the bundle's setup paths"
+            )
+        return None
+    for oid in by_atom.values():
+        cols["trunk"][oid] = 0.0
+    cols["trunk"][top[0]["id"]] = 1.0
+    for t in top:
+        if t["id"] is not None:
+            cols["trunk_rank"][t["id"]] = float(t["rank"])
+    skipped = sum(1 for t in top if t["id"] is None)
+    if skipped:
+        notes.append(f"trunk.tsv: {skipped} of {len(top)} trunk LUTs are not in the bundle")
+    if an and an.get("trunk") and an["trunk"]["id"] != top[0]["id"]:
+        notes.append(
+            "the trunk of trunk.tsv (the exact count over the run's paths) differs from the LUT on "
+            "most paths of the bundle's setup report; the file is used"
+        )
+    return {"trunk": top[0], "luts": {k: lists[k] for k in sorted(lists)}}
 
 
 def _list(v: Any) -> list[Any]:
@@ -405,17 +564,23 @@ def _seeds(s: dict[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
-def summary(w: dict[str, Any]) -> dict[str, Any]:
-    """The few numbers the manifest carries (the viewer reads the rest from walls.json)."""
+def summary(w: dict[str, Any], public_sha256: str | None = None) -> dict[str, Any]:
+    """The few numbers the manifest carries (the viewer reads the rest from walls.json). With
+    `public_sha256` (the hash of the bundle's walls.json) the record is that of a public page's own
+    run: `local_only` is false and `own_run` is true; `heimdall site` checks both and the hash
+    before it lets the data into a public site."""
     wall = w["wall"]
-    return {
+    out: dict[str, Any] = {
         "file": "walls.json",
         "class": wall.get("class"),
         "h5": wall.get("h5"),
         "label": w["label"],
         "dir": w.get("dir", "walls"),
-        "local_only": True,
+        "local_only": public_sha256 is None,
     }
+    if public_sha256 is not None:
+        out.update(own_run=True, sha256=public_sha256)
+    return out
 
 
 def dump(w: dict[str, Any]) -> str:
