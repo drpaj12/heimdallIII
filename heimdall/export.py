@@ -327,6 +327,14 @@ WALL_METRICS: list[dict[str, Any]] = [
         "heimdall.walls: the LUT that most 5 % wall paths run through",
     ),
     _wall_metric(
+        "trunk_rank",
+        "rank among the 20 trunk LUTs (1 = trunk)",
+        ["lut", "placed"],
+        "seq",
+        "odin3 walls: trunk.tsv, the 20 LUTs on most 5 % wall paths of the run, ranked by the "
+        "paths through them; empty for a run made before trunk.tsv",
+    ),
+    _wall_metric(
         "ball_id",
         "critical ball number",
         ["hdl", "lut", "placed"],

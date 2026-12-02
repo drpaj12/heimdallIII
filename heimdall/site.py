@@ -226,6 +226,7 @@ WALL_KEYS = (
     "wall_member",
     "wall_word",
     "trunk",
+    "trunk_rank",
     "ball_id",
     "rho_n",
     "rho_c",

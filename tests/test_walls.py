@@ -177,6 +177,93 @@ class TestBundle(unittest.TestCase):
                 walls.load(flow)
 
 
+EXACT = DATA / "walls_exact"
+
+
+def add_exact(flow: Path) -> None:
+    """endpoints.tsv and trunk.tsv in the flow's walls/; walls.tsv then ranks the exact word."""
+    for f in EXACT.iterdir():
+        shutil.copy(f, flow / "walls" / f.name)
+    tsv = flow / "walls" / "walls.tsv"
+    tsv.write_text(
+        "word\tlabel\tendpoints_2pct\tendpoints_5pct\tendpoints_10pct\tluts_5pct\n"
+        "out:y\toutput y\t0\t0\t1\t0\nstmt:t.v:3\tt.v:3\t1\t1\t1\t1\n"
+    )
+
+
+class TestExact(unittest.TestCase):
+    def test_words_and_trunk_come_from_the_files(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            add_exact(flow)
+            out = Path(d) / "b"
+            export_to(flow, out)
+            w = json.loads((out / "walls.json").read_text())
+            self.assertEqual(
+                w["word_source"], {"source": "endpoints.tsv", "exact": 1, "matched": 0}
+            )
+            self.assertEqual(w["words"][0]["word"], "stmt:t.v:3")
+            self.assertEqual(w["words"][0]["paths"], [0])
+            self.assertEqual(w["trunk_source"], "trunk.tsv")
+            self.assertEqual(w["trunk"]["id"], "luts:t/hl1")
+            self.assertEqual(w["trunk"]["file_line"], "t.v:3")
+            self.assertEqual(w["trunk"]["fanout"], 2)
+            self.assertTrue(w["trunk"]["in_min_cut"])
+            self.assertEqual([t["rank"] for t in w["trunk_luts"]["5"]], [1, 2, 3])
+            self.assertFalse(w["trunk_luts"]["5"][1]["in_min_cut"])
+            self.assertEqual(w["trunk_luts"]["2"][0]["atom"], "hl1")
+            lut = plane(out, "lut")
+            tr = dict(zip(lut["ids"], lut["metrics"]["trunk"], strict=True))
+            self.assertEqual((tr["luts:t/hl1"], tr["luts:t/hl2"]), (1.0, 0.0))
+            rk = dict(zip(lut["ids"], lut["metrics"]["trunk_rank"], strict=True))
+            self.assertEqual((rk["luts:t/hl1"], rk["luts:t/hl2"]), (1.0, 2.0))
+            word = dict(zip(lut["ids"], lut["metrics"]["wall_word"], strict=True))
+            self.assertEqual(word["luts:t/hl2"], 1.0)
+            self.assertTrue(any("differs" in n for n in w["notes"]))
+
+    def test_old_run_falls_back_and_says_so(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            out = Path(d) / "b"
+            man = export_to(flow, out)
+            w = json.loads((out / "walls.json").read_text())
+            self.assertEqual(w["word_source"]["source"], "first source span")
+            self.assertEqual(w["word_source"]["exact"], 0)
+            self.assertEqual(w["trunk_source"], "bundle setup paths")
+            self.assertEqual(w["trunk_luts"], {})
+            self.assertEqual(w["trunk"]["id"], "luts:t/hl2")
+            lut = plane(out, "lut")
+            self.assertNotIn("trunk_rank", lut["metrics"])
+            self.assertNotIn("trunk_rank", {m["name"] for m in man["metrics"]})
+
+    def test_endpoint_missing_from_the_file_uses_the_span_match(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            add_exact(flow)
+            (flow / "walls" / "endpoints.tsv").write_text(
+                "endpoint\tpad\trel_slack_pct\tslack_ns\tword\tlabel\n"
+                "other[0]\t1\t0.0\t-0.5\tout:other\tother\n"
+            )
+            out = Path(d) / "b"
+            export_to(flow, out)
+            w = json.loads((out / "walls.json").read_text())
+            self.assertEqual(w["word_source"]["exact"], 0)
+            self.assertEqual(w["word_source"]["matched"], 1)
+
+    def test_trunk_atom_not_in_bundle_falls_back(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            add_exact(flow)
+            t = flow / "walls" / "trunk.tsv"
+            t.write_text(t.read_text().replace("hl1", "gone").replace("hl2", "gone2"))
+            out = Path(d) / "b"
+            export_to(flow, out)
+            w = json.loads((out / "walls.json").read_text())
+            self.assertEqual(w["trunk_source"], "bundle setup paths")
+            self.assertEqual(w["trunk"]["id"], "luts:t/hl2")
+            self.assertTrue(any("not in the bundle" in n for n in w["notes"]))
+
+
 class TestPublicGuard(unittest.TestCase):
     def test_public_site_has_no_wall_data(self) -> None:
         with tempfile.TemporaryDirectory() as d:

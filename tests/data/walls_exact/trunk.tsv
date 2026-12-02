@@ -1,0 +1,5 @@
+x	rank	atom	prov_name	file_line	paths_through	share	fanout	in_min_cut
+2	1	hl1	t/$n5@t.v:3	t.v:3	1	1.0000	1	1
+5	1	hl1	t/$n5@t.v:3	t.v:3	1	1.0000	2	1
+5	2	hl2	t/$n6@t.v:4	t.v:4	1	1.0000	1	0
+5	3	nolut			0	0.0000	0	0
