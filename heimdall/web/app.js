@@ -1606,7 +1606,7 @@ function buildWallsUi() {
     `<div class="sub">Break size ${ties.break2 ?? "n/a"} (2 %), ${ties.break5 ?? "n/a"} (5 %); break ratio ${fmtW(ties.break_ratio5, 2)}.</div>`];
   if (tr) {
     const lname = S.planes.lut.name[S.byId.get(tr.id)?.i] ?? tr.id;
-    bits.push(`<div>Trunk: <a href="#" id="walltrunk">${escW(tr.name || lname)}</a>${escW(trunkText(W, lname).slice((tr.name || lname).length))} <span class="sub">(${W.trunk_source === "trunk.tsv" ? "exact: trunk.tsv of this run" : "from the bundle's setup paths" + (W.trunk_file ? "" : "; this run has no trunk.tsv")})</span></div>`);
+    bits.push(`<div>Trunk: <a href="#" id="walltrunk">${escW(tr.name || lname)}</a>${escW(trunkText(W, lname).slice((tr.name || lname).length))} <span class="sub">(${W.trunk_source === "trunk.tsv" ? "exact: trunk.tsv of this run" : "from the bundle's setup paths" + (W.trunk_file ? "; trunk.tsv of this run has no LUT on the wall paths" : "; this run has no trunk.tsv")})</span></div>`);
     const tl = trunkRows(W);
     if (tl.length > 1) bits.push('<table id="walltrunks"><tr><td>#</td><td>HDL</td><td>%</td><td>fan-out</td><td>min cut</td></tr>' + tl.map((t) => `<tr data-id="${escW(t.id ?? "")}" style="cursor:pointer"><td>${t.rank}</td><td>${escW(t.name)}${t.file_line ? " (" + escW(t.file_line) + ")" : ""}</td><td>${fmtW(100 * t.share, 0)} %</td><td>${t.fanout}</td><td>${t.cut ? "yes" : ""}</td></tr>`).join("") + "</table>");
   }

@@ -54,7 +54,9 @@ Wall panels. To rebuild a site with the slack-wall panel of each page's own flow
 Each page whose flow has `walls/` gets the panel (the first run only: no seeds, no ball metrics), written
 `single run`; pages whose flow has no `walls/` get none. The comparison page (`heimdall walls-page`), the `LOCAL-ONLY.txt` marker
 and wall data from another source (an export of the Mimir data, an aggregate `walls.json`) are never allowed in a public site:
-`heimdall site` ends with an error if any is found. `--walls-panels` also works together with `--extend` (the old pages keep
+`heimdall site` ends with an error if any is found. The guard checks the shape of each panel (one run, no seeds, no balls), not
+where it came from: point `--walls-panels` only at the flow that made the page. A design whose flow has no `walls/` is
+named on one line of output and gets no panel. `--walls-panels` also works together with `--extend` (the old pages keep
 the panels they have; only the new specs are exported) and cannot be combined with `--with-walls` (the local build). To add
 panels to pages that exist already, rebuild those pages with their flows (`--extend` needs new directory names; rebuild the
 whole site if the pages are to keep their names). `heimdall refresh` keeps panels and checks them.

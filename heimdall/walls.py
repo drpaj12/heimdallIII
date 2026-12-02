@@ -66,8 +66,11 @@ class WallsData:
     seed_words: dict[str, dict[str, str]]  # words-seeds.tsv rows by word
     luts: dict[str, dict[str, str]]  # luts.tsv rows by atom name
     where: str = "walls"  # which directory of the flow was read: `walls` or `pass1/walls`
-    endpoints: dict[str, dict[str, str]] = field(default_factory=dict)  # endpoints.tsv by atom
+    # endpoints.tsv rows by (atom, pad): a register and an output pad can share the atom name
+    endpoints: dict[tuple[str, bool], dict[str, str]] = field(default_factory=dict)
     trunk_rows: list[dict[str, str]] = field(default_factory=list)  # trunk.tsv rows
+    endpoints_file: bool = False  # endpoints.tsv is present (it may hold no row)
+    trunk_present: bool = False  # trunk.tsv is present (it may hold only the header)
 
 
 def find(flow: Path) -> Path | None:
@@ -106,14 +109,34 @@ def load(flow: Path, public: bool = False) -> WallsData | None:
         {} if public else {r["word"]: r for r in _tsv(d / "words-seeds.tsv")},
         {} if public else {r["lut"]: r for r in _tsv(d / "luts.tsv")},
         "pass1/walls" if d.parent.name == "pass1" else "walls",
-        {r["endpoint"]: r for r in _tsv(d / "endpoints.tsv") if r.get("endpoint")},
+        {
+            (r["endpoint"], r.get("pad") == "1"): r
+            for r in _tsv(d / "endpoints.tsv")
+            if r.get("endpoint")
+        },
         _tsv(d / "trunk.tsv"),
+        (d / "endpoints.tsv").is_file(),
+        (d / "trunk.tsv").is_file(),
     )
 
 
+PUBLIC_KEYS = (
+    "wall",
+    "provenance",
+    "ties",
+    "headroom",
+    "report",
+    "name_map",
+)  # the run-1 keys of walls.json a public page may carry; nothing else is copied
+
+
 def _single_run(rec: dict[str, Any]) -> dict[str, Any]:
-    """The record of run 1 alone: the seeds block and the seed bookkeeping are dropped."""
-    out = {k: v for k, v in rec.items() if k not in ("seeds", "failed_seeds")}
+    """The record of run 1 alone, built from an allow-list of keys: no seeds block, no seed
+    bookkeeping and no per-seed channel widths (they would show that a multi-seed study exists)."""
+    out: dict[str, Any] = {k: rec[k] for k in PUBLIC_KEYS if k in rec}
+    cw = rec.get("channel_width")
+    if isinstance(cw, dict) and "mode" in cw:
+        out["channel_width"] = {"mode": cw["mode"]}
     out.update(label="single run", seeds_requested=1, seeds_routed=1)
     return out
 
@@ -198,17 +221,20 @@ def _ranked_words(data: WallsData) -> list[dict[str, Any]]:
 
 
 def _word_of_path(
-    end: str, where: dict[str, str], exact: dict[str, str] | None, used: dict[str, set[str]]
+    end: str,
+    where: dict[str, str],
+    exact: dict[tuple[str, bool], str] | None,
+    used: dict[str, set[tuple[str, bool]]],
 ) -> str | None:
     """The word of a path's endpoint: the exact one of endpoints.tsv when the run has it for this
     endpoint, else the first-source-span match. `used` collects the endpoints of each kind."""
     if exact is not None:
-        atom = endpoint_atom(end)[0]
-        if atom in exact:
-            used["exact"].add(atom)
-            return exact[atom]
+        ep = endpoint_atom(end)
+        if ep in exact:
+            used["exact"].add(ep)
+            return exact[ep]
     key = word_key(end, where)
-    used["matched"].add(endpoint_atom(end)[0])
+    used["matched"].add(endpoint_atom(end))
     return key
 
 
@@ -217,11 +243,11 @@ def analyse_paths(
     cpd: float,
     lut: Plane,
     words: list[dict[str, Any]],
-    exact: dict[str, str] | None = None,
+    exact: dict[tuple[str, bool], str] | None = None,
 ) -> dict[str, Any]:
     """Relative slack, histogram, wall paths per word and the trunk, from the setup paths.
-    `exact` maps an endpoint atom to its word (endpoints.tsv); without it, or for an endpoint it
-    does not hold, the word is matched from the source span of the atom."""
+    `exact` maps an (endpoint atom, is output pad) to its word (endpoints.tsv); without it,
+    or for an endpoint it does not hold, the word is matched from the source span of the atom."""
     if not paths or cpd <= 0:
         return {}
     least = min(p["slack"] for p in paths)
@@ -247,7 +273,7 @@ def analyse_paths(
     vote: dict[str, dict[int, int]] = {}
     through: dict[str, int] = {}
     n_lut_paths = 0
-    used: dict[str, set[str]] = {"exact": set(), "matched": set()}
+    used: dict[str, set[tuple[str, bool]]] = {"exact": set(), "matched": set()}
     for k, (p, r) in enumerate(zip(paths, rel, strict=True)):
         if r > WALL_X + 1e-9:
             continue
@@ -315,7 +341,7 @@ def apply(
     rec = data.record
     words = _ranked_words(data)
     cpd = float(rec["wall"].get("cpd_ns") or 0.0)
-    exact = {a: r["word"] for a, r in data.endpoints.items() if r.get("word")} or None
+    exact = {k: r["word"] for k, r in data.endpoints.items() if r.get("word")} or None
     an = analyse_paths(paths, cpd, lut, words, exact)
     notes: list[str] = []
     if data.where != "walls":
@@ -408,8 +434,8 @@ def apply(
         "trunk": trunk_info["trunk"] if trunk_info else an.get("trunk"),
         "trunk_source": "trunk.tsv" if trunk_info else "bundle setup paths",
         "trunk_luts": trunk_info["luts"] if trunk_info else {},
-        "trunk_file": bool(data.trunk_rows),
-        "word_source": _word_source(an, exact is not None),
+        "trunk_file": data.trunk_present,
+        "word_source": _word_source(an, exact is not None, data.endpoints_file),
         "balls_in_bundle": sorted({int(v) for v in cols["ball_id"].values()}),
         "has_luts": bool(data.luts),
         "dir": data.where,
@@ -417,17 +443,18 @@ def apply(
     }
 
 
-def _word_source(an: dict[str, Any], has_file: bool) -> dict[str, Any]:
-    """Which rule named the wall words, and for how many wall endpoints each rule was used."""
+def _word_source(an: dict[str, Any], has_rows: bool, file_present: bool = False) -> dict[str, Any]:
+    """Which rule named the wall words, and for how many wall endpoints each rule was used.
+    `file` tells whether endpoints.tsv exists at all (it may hold no endpoint of the bundle)."""
     n = an.get("word_endpoints", {}) if an else {}
     exact, matched = n.get("exact", 0), n.get("matched", 0)
-    if has_file and not matched:
+    if has_rows and not matched:
         src = "endpoints.tsv"
-    elif has_file and exact:
+    elif has_rows and exact:
         src = "endpoints.tsv, first source span for the rest"
     else:
         src = "first source span"
-    return {"source": src, "exact": exact, "matched": matched}
+    return {"source": src, "exact": exact, "matched": matched, "file": file_present or has_rows}
 
 
 def _trunk_row(r: dict[str, str], by_atom: dict[str, str]) -> dict[str, Any]:
@@ -440,7 +467,7 @@ def _trunk_row(r: dict[str, str], by_atom: dict[str, str]) -> dict[str, Any]:
         "name": r.get("prov_name") or None,
         "file_line": r.get("file_line") or None,
         "paths": paths,
-        "of": round(paths / share) if share > 0 else 0,
+        "of": round(paths / share) if share > 0 else 0,  # about: share is rounded in the file
         "share": share,
         "fanout": _int(r.get("fanout")),
         "in_min_cut": r.get("in_min_cut") == "1",

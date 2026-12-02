@@ -63,8 +63,8 @@ For worked examples with screenshots, see <a href="guide.html"><b>How to use Hei
 <li><b>Slack wall panel.</b> For a page whose flow was run with <code>odin3-flow --walls</code> the right panel has a <b>Slack wall</b> section: the class, the endpoint slack histogram with the 1, 2, 5 and 10 % bands, the headroom sentences, the break size, the trunk and the wall words. A click on a word draws its wall paths and lights up the HDL lines behind them. The terms and their sources are defined in <a href="#walls">section 15</a>.</li>
 <li><b>Exact words and trunk from one run.</b> Odin III now writes <code>endpoints.tsv</code> (the word of every endpoint within 10 % of CPD) and <code>trunk.tsv</code> (the 20 LUTs on most wall paths, with HDL name, file and line, fan-out and whether the LUT is in one minimum cut). Heimdall reads them: <code>wall_word</code> and the wall words are the exact ones, and the trunk is named with its HDL line, so a single run is enough. A run made without these files still works: the word is matched from the first source span of the endpoint and the trunk is the LUT on most of the bundle's paths; the panel says which rule was used.</li>
 <li><b>Wall metrics and colours.</b> <code>wall_member</code>, <code>wall_word</code>, <code>trunk</code>, the new <code>trunk_rank</code> (1 to 20, from <code>trunk.tsv</code>), and, from 10 seeds, <code>ball_id</code> (colour "critical ball"), <code>rho_n</code>, <code>rho_c</code> and <code>cruciality</code> are metrics like any other: colour, size, height, expressions and joins.</li>
-<li><b>Critical balls.</b> With 10 or more seeds the panel also shows the balls: connected groups of LUTs that are near-critical again and again.</li>
-<li><b>Public pages can carry their own wall panel.</b> A site built with <code>heimdall site --walls-panels</code> gives each page the panel of its own single run (<code>walls/</code> of that page's flow). The comparison of many designs stays local.</li>
+<li><b>Critical balls.</b> A ball is a connected group of LUTs that are near-critical again and again over several routing runs; the <code>ball_id</code> colour and the <code>rho_n</code>, <code>rho_c</code> and <code>cruciality</code> metrics hold them when a page has such a measurement.</li>
+<li><b>Public pages can carry their own wall panel.</b> A site built with <code>heimdall site --walls-panels</code> gives each page the panel of its own single run (<code>walls/</code> of that page's flow). </li>
 </ul>
 
 <h2 id="update94">What's new (v0.9.4): a new upload takes effect on the next load</h2>
@@ -505,9 +505,7 @@ the headroom sentences, the trunk and the wall words. A click on a wall word dra
 a click on the trunk (or on a row of the trunk table) selects that LUT. <b>Colour</b> offers "critical ball (hue per ball)" and the metrics below.
 The panel says where the words and the trunk come from: with <code>endpoints.tsv</code> and <code>trunk.tsv</code> in <code>walls/</code> (Odin III
 writes them) they are exact and one run is enough; for an older run the word is matched from the first source span of the endpoint and the trunk is
-the LUT on most paths of the bundle. A public page can carry the panel of its own single flow run (<code>heimdall site --walls-panels</code>); the
-comparison of many designs is study data and stays local: <code>--with-walls</code> makes a local-only site, and
-<code>heimdall walls-page</code> makes one local comparison page.</p>
+the LUT on most paths of the bundle. A page can carry the panel of its own single flow run (<code>heimdall site --walls-panels</code>).</p>
 <table>
 <tr><th>Metric</th><th>Meaning</th></tr>
 <tr><td><code>wall_member</code></td><td>1 = on a setup path to an endpoint within 5 % of the critical path delay (CPD) of the worst one, in the exported run</td></tr>

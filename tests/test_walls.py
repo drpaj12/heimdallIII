@@ -200,7 +200,8 @@ class TestExact(unittest.TestCase):
             export_to(flow, out)
             w = json.loads((out / "walls.json").read_text())
             self.assertEqual(
-                w["word_source"], {"source": "endpoints.tsv", "exact": 1, "matched": 0}
+                w["word_source"],
+                {"source": "endpoints.tsv", "exact": 1, "matched": 0, "file": True},
             )
             self.assertEqual(w["words"][0]["word"], "stmt:t.v:3")
             self.assertEqual(w["words"][0]["paths"], [0])
@@ -251,6 +252,43 @@ class TestExact(unittest.TestCase):
             w = json.loads((out / "walls.json").read_text())
             self.assertEqual(w["word_source"]["exact"], 0)
             self.assertEqual(w["word_source"]["matched"], 1)
+
+    def test_pad_and_register_of_one_atom_are_two_endpoints(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            add_exact(flow)
+            (flow / "walls" / "endpoints.tsv").write_text(
+                "endpoint\tpad\trel_slack_pct\tslack_ns\tword\tlabel\n"
+                "q[0]\t1\t0.0\t-0.5\tout:q\toutput q\n"
+                "q[0]\t0\t1.0\t-0.4\treg:q\tregister q\n"
+            )
+            data = walls.load(flow)
+            assert data is not None
+            self.assertEqual(set(data.endpoints), {("q[0]", True), ("q[0]", False)})
+            exact = {k: r["word"] for k, r in data.endpoints.items()}
+            used: dict[str, set[tuple[str, bool]]] = {"exact": set(), "matched": set()}
+            self.assertEqual(walls._word_of_path("out:q[0].outpad[0]", {}, exact, used), "out:q")
+            self.assertEqual(walls._word_of_path("q[0].D[0]", {}, exact, used), "reg:q")
+            self.assertEqual(len(used["exact"]), 2)
+
+    def test_header_only_trunk_and_unmatched_endpoints_are_told_apart(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            add_exact(flow)
+            (flow / "walls" / "trunk.tsv").write_text(
+                "x\trank\tatom\tprov_name\tfile_line\tpaths_through\tshare\tfanout\tin_min_cut\n"
+            )
+            (flow / "walls" / "endpoints.tsv").write_text(
+                "endpoint\tpad\trel_slack_pct\tslack_ns\tword\tlabel\n"
+                "other[0]\t1\t0.0\t-0.5\tout:other\toutput other\n"
+            )
+            out = Path(d) / "b"
+            export_to(flow, out)
+            w = json.loads((out / "walls.json").read_text())
+            self.assertTrue(w["trunk_file"])
+            self.assertEqual(w["trunk_source"], "bundle setup paths")
+            self.assertEqual(w["word_source"]["source"], "first source span")
+            self.assertTrue(w["word_source"]["file"])
 
     def test_trunk_atom_not_in_bundle_falls_back(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -403,6 +441,123 @@ class TestPanels(unittest.TestCase):
             )
             self.assertIn("wall_member", lut["metrics"])
             self.assertNotIn("ball_id", lut["metrics"])
+
+    def test_ten_seed_flow_gives_no_per_seed_or_ball_content(self) -> None:
+        import gzip
+
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d))
+            wj = flow / "walls" / "walls.json"
+            rec = json.loads(wj.read_text())
+            rec["channel_width"] = {"mode": "fixed", "per_seed": [64] * 10}
+            rec["seeds_requested"] = rec["seeds_routed"] = 10
+            rec["failed_seeds"] = [{"seed": 3, "why": "unroutable"}]
+            rec["seeds"]["runs"] = 10
+            rec["luts"] = {"x": 1}
+            rec["balls"] = [[1, 2]]
+            wj.write_text(json.dumps(rec))
+            out = Path(d) / "site"
+            spec = site.Spec("micro", "t", flow, (DATA / "src",), "x")
+            site.build_site(out, "", [spec], analyse=False, walls_panels=True)
+            bundle = out / "micro-t" / "bundle"
+            blob = b"".join(p.read_bytes() for p in sorted(bundle.glob("walls.json.gz.*")))
+            text = gzip.decompress(blob).decode()
+            w = json.loads(text)
+            self.assertIsNone(w["seeds"])
+            for k in ("balls", "luts"):
+                self.assertNotIn(k, w)
+            self.assertNotIn("per_seed", text)
+            self.assertEqual(w["channel_width"], {"mode": "fixed"})
+            self.assertEqual((w["seeds_routed"], w["failed_seeds"]), (1, []))
+            site.assert_public(out)
+
+    def test_no_panel_is_said(self) -> None:
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as d:
+            flow = make_flow(Path(d), with_walls=False)
+            spec = site.Spec("micro", "t", flow, (DATA / "src",), "x")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                site.build_site(Path(d) / "s", "", [spec], analyse=False, walls_panels=True)
+            self.assertIn("micro-t: no wall panel", buf.getvalue())
+
+    def test_comparison_page_is_refused_under_any_name(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            page = Path(d) / "elsewhere.html"
+            rows = [
+                wallstable.row_of_record(
+                    json.loads((WALLS / "walls.json").read_text()), "t", "g", 1
+                )
+            ]
+            wallstable.write_page(page, rows)
+            self.assertIn(site.COMPARE_MARK, page.read_text())
+            for rel in ("walls.html", "micro-t/compare.html", "_assets/x/y.html"):
+                dst = out / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(page.read_text())
+                with self.assertRaises(site.SiteError, msg=rel):
+                    site.assert_public(out)
+                dst.write_text("<html></html>")
+            site.assert_public(out)
+
+    def test_ball_metrics_in_planes_of_a_verified_page_are_refused(self) -> None:
+        import gzip
+
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            bundle = out / "micro-t" / "bundle"
+            parts = sorted(bundle.glob("planes/lut.json.gz.*"))
+            data = json.loads(gzip.decompress(b"".join(p.read_bytes() for p in parts)))
+            n = len(data["ids"])
+            data["metrics"]["rho_n"] = [0.5] * n
+            for p in parts[1:]:
+                p.write_bytes(b"")
+            parts[0].write_bytes(gzip.compress(json.dumps(data).encode()))
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+
+    def test_multi_seed_shape_in_a_verified_record_is_refused(self) -> None:
+        import gzip
+
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            bundle = out / "micro-t" / "bundle"
+            parts = sorted(bundle.glob("walls.json.gz.*"))
+            w = json.loads(gzip.decompress(b"".join(p.read_bytes() for p in parts)))
+            w["seeds"] = {"runs": 3}
+            raw = json.dumps(w).encode()
+            for p in parts[1:]:
+                p.write_bytes(b"")
+            parts[0].write_bytes(gzip.compress(raw))
+            mf = bundle / "manifest.json"
+            man = json.loads(mf.read_text())
+            man["walls"]["sha256"] = __import__("hashlib").sha256(raw).hexdigest()
+            mf.write_text(json.dumps(man))
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+
+    def test_manifest_part_names_with_a_separator_are_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d, walls_panels=True)
+            mf = out / "micro-t" / "bundle" / "manifest.json"
+            man = json.loads(mf.read_text())
+            man["parts"]["walls.json"] = ["../bundle/" + n for n in man["parts"]["walls.json"]]
+            mf.write_text(json.dumps(man))
+            with self.assertRaises(site.SiteError):
+                site.assert_public(out)
+
+    def test_refresh_refuses_before_rewriting(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out, _ = self._site(d)
+            (out / "micro-t" / "bundle" / "walls.json.gz.000").write_bytes(b"x")
+            before = (out / "help.html").read_text() + "stale"
+            (out / "help.html").write_text(before)
+            with self.assertRaises(site.SiteError):
+                site.refresh_site(out)
+            self.assertEqual((out / "help.html").read_text(), before)
 
     def test_default_build_still_has_no_panel(self) -> None:
         with tempfile.TemporaryDirectory() as d:

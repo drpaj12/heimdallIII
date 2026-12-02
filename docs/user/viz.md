@@ -556,9 +556,13 @@ critical balls). `heimdall export` carries the `walls/` directory of a flow into
   - `--with-walls` (local only): all wall data of each flow, including the seeds; it writes `LOCAL-ONLY.txt` into the site and must
     not be deployed.
   `site.assert_public` checks every public build, and `heimdall refresh` runs it too (unless the site is marked local only). It fails
-  on a `LOCAL-ONLY.txt` or a `wallscompare*.html` anywhere in the site; on a `walls.json`, a wall metric name or a walls data key anywhere,
+  on a `LOCAL-ONLY.txt` or a `wallscompare*` file, or any `.html` that carries the comparison page marker (a `meta` tag named
+  `heimdall-walls-compare`, whatever the file is called), anywhere in the site; on a `walls.json`, a wall metric name or a walls data key anywhere,
   except in the manifest, `walls.json` and `planes/` of a page whose panel is verified (manifest says `own_run`, `local_only` false, dir
-  `walls`, and the hash matches the bundle's `walls.json`, so a file from another source such as a Mimir export or an aggregate
-  `walls.json` is refused); every other file of that bundle is scanned as before. The comparison page (`heimdall walls-page`) carries a
+  `walls`, the hash matches the bundle's `walls.json`, and the record has the single-run shape: label `single run`, one run routed, no
+  seeds block, no balls, no per-seed channel widths; the planes must hold no value in `ball_id`, `rho_n`, `rho_c` or `cruciality`).
+  A file from another source such as a Mimir export or an aggregate `walls.json` is refused. The check is of shape and consistency,
+  not of origin: point `--walls-panels` only at the flow of the page itself. The public record is built from an allow-list of run-1
+  keys, so a 10-seed flow gives no per-seed data on a page. Every other file of that bundle is scanned as before. The comparison page (`heimdall walls-page`) carries a
   LOCAL ONLY banner and `noindex` and is not written into a directory that holds a built site.
 - Terms and citations: `help.html`, section "Slack walls and critical balls".

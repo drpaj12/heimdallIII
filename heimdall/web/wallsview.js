@@ -69,6 +69,7 @@ export function wordSourceText(rec) {
   if (!ws) return "";
   if (ws.source === "endpoints.tsv") return `Wall words: exact, read from endpoints.tsv of this run (${ws.exact} wall endpoint${ws.exact === 1 ? "" : "s"}).`;
   if (ws.exact > 0) return `Wall words: ${ws.exact} wall endpoint${ws.exact === 1 ? "" : "s"} exact from endpoints.tsv, ${ws.matched} matched from the first source span of the endpoint.`;
+  if (ws.file) return `Wall words: matched from the first source span of each endpoint (endpoints.tsv of this run holds none of the wall endpoints of the bundle).`;
   return `Wall words: matched from the first source span of each endpoint (this run has no endpoints.tsv; a run made with an Odin III that writes endpoints.tsv names them exactly).`;
 }
 
@@ -86,7 +87,7 @@ export function trunkText(rec, lutName) {
   const tr = rec?.trunk;
   if (!tr) return "";
   const name = tr.name || lutName || tr.id, at = tr.file_line ? ` (${tr.file_line})` : "";
-  let t = `${name}${at} is on ${tr.paths} of ${tr.of} wall paths with a LUT (${fmtW(100 * tr.share, 0)} %)`;
+  let t = `${name}${at} is on ${tr.paths} of ${rec.trunk_source === "trunk.tsv" && tr.of > 5000 ? "about " : ""}${tr.of} wall paths with a LUT (${fmtW(100 * tr.share, 0)} %)`;
   if (rec.trunk_source === "trunk.tsv") t += `; fan-out ${tr.fanout}` + (tr.in_min_cut ? "; it is in one minimum cut (the cut nearest the path starts; other cuts can exist)" : "");
   return t + ".";
 }

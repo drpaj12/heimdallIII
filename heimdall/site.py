@@ -220,6 +220,11 @@ def write_viewer_pages(site: Path, aid: str) -> int:
 
 
 LOCAL_MARK = "LOCAL-ONLY.txt"
+# Written into the head of every comparison page (`heimdall walls-page`) by wallstable.py; a
+# public build refuses any .html that carries it, whatever the file is called.
+COMPARE_MARK = "heimdall-walls-compare"
+# Metrics that only a multi-seed measurement fills (never on a single-run public page).
+BALL_METRICS = ("ball_id", "rho_n", "rho_c", "cruciality")
 
 # Study-data keys: as quoted JSON keys or values they must not appear in a public build.
 WALL_KEYS = (
@@ -260,13 +265,52 @@ def _shipped(site: Path, f: Path) -> bool:
     return src.is_file() and src.read_bytes() == f.read_bytes()
 
 
+def _filled(vals: Any) -> bool:
+    return isinstance(vals, list) and any(v is not None and v != "" for v in vals)
+
+
+def _planes_clean(bundle: Path) -> bool:
+    """True when no plane of the bundle holds data in a ball metric (ball_id, rho_*, cruciality):
+    the public export leaves them out, so any value there is multi-seed data."""
+    groups: dict[Path, list[Path]] = {}
+    for f in sorted((bundle / "planes").glob("*")) if (bundle / "planes").is_dir() else []:
+        m = _PART_RE.match(f.name)
+        groups.setdefault(f.with_name(m["base"]) if m else f, []).append(f)
+    for files in groups.values():
+        try:
+            doc = json.loads(_decoded(files))
+        except (OSError, ValueError):
+            return False
+        metrics = doc.get("metrics") if isinstance(doc, dict) else None
+        if isinstance(metrics, dict) and any(_filled(metrics.get(k)) for k in BALL_METRICS):
+            return False
+    return True
+
+
+def _single_run_record(rec: Any) -> bool:
+    """The shape of a public walls.json: one run, no seeds, no balls (checks shape, not origin)."""
+    return (
+        isinstance(rec, dict)
+        and rec.get("label") == "single run"
+        and rec.get("seeds_routed") == 1
+        and not rec.get("seeds")
+        and not rec.get("has_luts")
+        and not rec.get("balls_in_bundle")
+        and not rec.get("failed_seeds")
+        and not (isinstance(rec.get("channel_width"), dict) and "per_seed" in rec["channel_width"])
+    )
+
+
 def _own_panel(page: Path) -> bool:
     """True when the page's bundle carries the slack-wall panel of its own flow run, as made by
-    `--walls-panels`: the manifest says `own_run`, not `local_only`, the `walls/` directory, and
-    the hash of the bundle's walls.json matches the file (a walls.json put there by hand, or one
-    from another source, does not)."""
+    `--walls-panels`: the manifest says `own_run`, not `local_only`, the `walls/` directory, the
+    hash of the bundle's walls.json matches the file, the record has the single-run shape (no
+    seeds, no balls) and no plane holds ball metrics. This checks shape and consistency, not
+    origin: a walls.json of another run that has the same shape would pass, so `--walls-panels`
+    must be pointed only at the flow of the page itself."""
+    bundle = page / "bundle"
     try:
-        man = json.loads((page / "bundle" / "manifest.json").read_text(encoding="utf-8"))
+        man = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     w = man.get("walls")
@@ -277,11 +321,23 @@ def _own_panel(page: Path) -> bool:
     names = (man.get("parts") or {}).get("walls.json")
     if not names or not isinstance(w.get("sha256"), str):
         return False
+    if not all(
+        isinstance(n, str) and n and Path(n).name == n and n not in (".", "..") for n in names
+    ):
+        return False
+    if any(m.get("name") in BALL_METRICS for m in man.get("metrics", []) if isinstance(m, dict)):
+        return False
     try:
-        data = _decoded([page / "bundle" / n for n in names])
+        data = _decoded([bundle / n for n in names])
     except OSError:
         return False
-    return bool(hashlib.sha256(data).hexdigest() == w["sha256"])
+    if hashlib.sha256(data).hexdigest() != w["sha256"]:
+        return False
+    try:
+        rec = json.loads(data)
+    except ValueError:
+        return False
+    return _single_run_record(rec) and _planes_clean(bundle)
 
 
 def _panel_file(rel: Path, own: set[str]) -> bool:
@@ -304,12 +360,13 @@ def assert_public(site: Path, allow_local: bool = False, panels: bool = True) ->
     refused too.
     Only a build made with `--with-walls` (allow_local, and it writes LOCAL_MARK) is exempt; a
     marker file does not exempt a public build, and it is refused itself, as is the comparison
-    page (`wallscompare*.html`, study data). With `panels` (the default; the pages made by
-    `--walls-panels`, and the pages of a site that was extended or refreshed) the bundle of a page
-    that carries the slack-wall panel of its own single flow run (`_own_panel`) may hold wall data;
-    every other file, and every page whose panel is not verified, is scanned as before. Shipped
-    viewer assets, the HDL sources of a bundle and the static html pages (help, guide, viewer,
-    which explain the terms) are not scanned."""
+    page (any .html that carries COMPARE_MARK, and `wallscompare*` by name). With `panels` (the
+    default; the pages made by `--walls-panels`, and the pages of a site that was extended or
+    refreshed) the bundle of a page that carries the slack-wall panel of its own single flow run
+    (`_own_panel`) may hold wall data (its planes are still checked for ball metrics); every other
+    file, and every page whose panel is not verified, is scanned as before. Shipped viewer assets
+    and the HDL sources of a bundle are not scanned, and the static html pages (help, guide,
+    viewer, which explain the terms) are only checked for COMPARE_MARK."""
     if allow_local:
         return
     own = (
@@ -322,6 +379,8 @@ def assert_public(site: Path, allow_local: bool = False, panels: bool = True) ->
         rel = f.relative_to(site)
         if rel.name == LOCAL_MARK or rel.name.startswith("wallscompare"):
             raise SiteError(f"local-only file in a public site: {f}")
+        if f.suffix == ".html" and COMPARE_MARK.encode() in f.read_bytes():
+            raise SiteError(f"comparison page (study data) in a public site: {f}")
         if _panel_file(rel, own):
             continue  # the verified panel of the page's own run
         if rel.name.startswith("walls.json"):
@@ -363,6 +422,8 @@ def build_one(
     if spec.note:
         man["note"] = spec.note
         (raw / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    if walls_panels and not with_walls and "walls" not in man:
+        print(f"{spec.slug}: no wall panel (no walls/ in the flow, only pass1/walls or none)")
     analytics.analyse_bundle(raw, bridge)
     bench = out / spec.slug
     bench.mkdir(parents=True, exist_ok=True)
@@ -540,6 +601,8 @@ def refresh_site(site: Path, note: str = "") -> int:
     `note` replaces the "Update N" paragraph of the index. Returns the number of pages refreshed.
     The panels of pages built with `--walls-panels` stay (their bundles are not touched); the
     public-site guard runs on the result unless the site is marked local only."""
+    local = (site / LOCAL_MARK).is_file()
+    assert_public(site, allow_local=local)  # refuse before anything is rewritten
     aid = copy_assets(site)
     pages = sorted(p for p in site.iterdir() if (p / "bundle" / "manifest.json").is_file())
     (site / "help.html").write_text(
@@ -562,5 +625,5 @@ def refresh_site(site: Path, note: str = "") -> int:
         idx.write_text(
             text.replace('<p class="nav">', note + '\n<p class="nav">', 1), encoding="utf-8"
         )
-    assert_public(site, allow_local=(site / LOCAL_MARK).is_file())
+    assert_public(site, allow_local=local)
     return len(pages)
